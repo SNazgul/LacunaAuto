@@ -29,10 +29,10 @@ LacunaAuto/
 
 ### Git Merge Rules
 
-- Merge accepted pull requests into `main` with a merge commit: use GitHub's **Create a merge commit** method (API `merge_method=merge`) or `git merge --no-ff`. Do not squash or rebase-merge unless the user explicitly requests an exception.
-- Record the source branch head SHA before merging. After merging, fetch `main` and verify that SHA is an ancestor of `origin/main` with `git merge-base --is-ancestor <head-sha> origin/main`. A successful check must precede any claim that Git history contains the merge.
-- Delete a merged source branch only after the ancestry check succeeds and there is no open PR, active worktree, or uncommitted work depending on it. Never force-push `main` to change merge history.
-- Keep GitHub repository settings consistent with this rule: enable merge commits and disable squash and rebase merging. If those settings are not yet enforced, choose the merge-commit method explicitly for every PR.
+- Choose the PR merge method for each change. Merge commit, squash, and rebase are all allowed; decide based on the desired history and explain the choice when integrating a branch.
+- Use a merge commit (GitHub `merge_method=merge` or `git merge --no-ff`) when the source branch commits must remain visible in `main` ancestry. After merging, verify the recorded source head SHA is an ancestor of `origin/main` with `git merge-base --is-ancestor <head-sha> origin/main`.
+- Squash and rebase merging do not preserve the source branch head as an ancestor. For those PRs, confirm merge status and the exact source head through GitHub PR metadata; `git branch --merged` alone is not a reliable cleanup test.
+- Before deleting any branch, verify its PR is merged, its current head has no later work, and no open PR, active worktree, or uncommitted work depends on it. Never force-push `main` to alter merge history.
 
 ### Logging Rules
 
