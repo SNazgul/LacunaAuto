@@ -46,7 +46,7 @@ remains unverified.
 - Node/npm and the existing `e2e/` dependencies installed
 - Playwright Chromium installed
 - access to a STRATA-hosted OpenAI-compatible chat-completions endpoint
-- model available as `qwen3.8-flash-next-coder-iq1_m` (or override it)
+- model available as `qwen3.8-flash-next-iq3_xxs` (or override it)
 
 The existing E2E setup remains authoritative:
 
@@ -160,7 +160,7 @@ CLI options:
 | `--ui-relevant` | off locally; classified independently by the workflow |
 | `--postgres-bootstrap-status` | `unknown` |
 | `--strata-url` | required full Chat Completions endpoint URL |
-| `--model` | `qwen3.8-flash-next-coder-iq1_m` |
+| `--model` | `qwen3.8-flash-next-iq3_xxs` |
 | `--reasoning-effort` | `high` |
 | `--max-tokens` | `48000` |
 | `--max-tool-turns` | `16` |
@@ -331,7 +331,7 @@ In **Settings -> Secrets and variables -> Actions**, add:
   `/v1/chat/completions` endpoint;
 - repository secret `STRATA_API_KEY`.
 
-Do not commit either value to the repository.
+Do not commit the endpoint or API key to the repository.
 
 The GitHub-hosted runner needs outbound access to NuGet/npm/Playwright setup sources and the configured STRATA endpoint.
 
