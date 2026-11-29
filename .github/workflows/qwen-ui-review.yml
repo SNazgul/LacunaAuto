@@ -358,7 +358,7 @@ jobs:
             "--head", $env:QWEN_HEAD_SHA,
             "--reasoning-effort", "medium",
             "--max-tokens", "12000",
-            "--max-tool-turns", "12",
+            "--max-tool-turns", "24",
             "--base-url", "http://127.0.0.1:5132/",
             "--api-base-url", $env:QWEN_API_BASE_URL,
             "--api-required",

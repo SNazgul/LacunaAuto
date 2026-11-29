@@ -590,7 +590,9 @@ Active verification skill:
             : backendTestEvidence.Note;
         var visualInstructions = visualReview is null ? string.Empty : $"""
 This PR requires responsive visual review. Routes eligible for visual coverage: {string.Join(", ", visualReview.RelevantRoutes)}.
-Call inspect_layout and capture_screenshot on an affected route at mobile (390×844), tablet (768×1024), and desktop (1440×900).
+Before optional source or API probes, choose one affected route and call both inspect_layout and capture_screenshot
+at mobile (390×844), tablet (768×1024), and desktop (1440×900). One route with both tools at all three
+viewports satisfies the runner's visual evidence requirement; other routes are optional.
 Use the delivered PNGs and measured geometry together. Check horizontal and vertical clipping, unintended overflow,
 offscreen controls, overlaps, alignment, spacing, card and panel width, awkward whitespace, responsive composition,
 visual hierarchy, text wrapping or truncation, image proportions, and control placement across presets.
@@ -651,8 +653,8 @@ Focused backend test output:
 {backendOutput}
 </FOCUSED_BACKEND_TEST_OUTPUT>
 
-Use the available tools to inspect the locked diff, relevant source/specs, preserved regression report, explicit web/api HTTP behavior, and focused existing Playwright specs when useful.
 {visualInstructions}
+Use the available tools to inspect the locked diff, relevant source/specs, preserved regression report, explicit web/api HTTP behavior, and focused existing Playwright specs when useful.
 
 Do not broaden the task into unrelated implementation work.
 Do not treat the existing regression suite as sufficient proof for new behavior if the diff introduces behavior the suite does not cover.
