@@ -27,6 +27,13 @@ LacunaAuto/
 - Keep all changes **minimal and focused**. Do not add extra functionality or "improvements" without explicit permission.
 - For complex tasks, first propose a short plan, then proceed after confirmation.
 
+### Git Merge Rules
+
+- Merge accepted pull requests into `main` with a merge commit: use GitHub's **Create a merge commit** method (API `merge_method=merge`) or `git merge --no-ff`. Do not squash or rebase-merge unless the user explicitly requests an exception.
+- Record the source branch head SHA before merging. After merging, fetch `main` and verify that SHA is an ancestor of `origin/main` with `git merge-base --is-ancestor <head-sha> origin/main`. A successful check must precede any claim that Git history contains the merge.
+- Delete a merged source branch only after the ancestry check succeeds and there is no open PR, active worktree, or uncommitted work depending on it. Never force-push `main` to change merge history.
+- Keep GitHub repository settings consistent with this rule: enable merge commits and disable squash and rebase merging. If those settings are not yet enforced, choose the merge-commit method explicitly for every PR.
+
 ### Logging Rules
 
 Logging is mandatory for API, service, database, external I/O, background job, and important business logic changes.
