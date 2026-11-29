@@ -242,6 +242,7 @@ jobs:
         shell: pwsh
         env:
           STRATA_CHAT_COMPLETIONS_URL: ${{ vars.STRATA_CHAT_COMPLETIONS_URL }}
+          STRATA_MODEL: qwen3.8-flash-next-iq3_xxs
           STRATA_API_KEY: ${{ secrets.STRATA_API_KEY }}
           QWEN_SCOPE: ${{ needs.prepare.outputs.scope }}
           QWEN_ACCEPTANCE: ${{ needs.prepare.outputs.acceptance }}
@@ -357,7 +358,7 @@ jobs:
             "--head", $env:QWEN_HEAD_SHA,
             "--reasoning-effort", "medium",
             "--max-tokens", "12000",
-            "--max-tool-turns", "12",
+            "--max-tool-turns", "24",
             "--base-url", "http://127.0.0.1:5132/",
             "--api-base-url", $env:QWEN_API_BASE_URL,
             "--api-required",

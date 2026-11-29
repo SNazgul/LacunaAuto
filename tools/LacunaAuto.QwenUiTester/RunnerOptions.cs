@@ -27,7 +27,7 @@ internal sealed record RunnerOptions(
 {
     private const string DefaultWebBaseUrl = "http://127.0.0.1:5132/";
     private const string DefaultApiBaseUrl = "http://127.0.0.1:5133/";
-    private const string DefaultModel = "qwen3.8-flash-next-coder-iq1_m";
+    private const string DefaultModel = "qwen3.8-flash-next-iq3_xxs";
     private const string DefaultReasoningEffort = "high";
 
     public static RunnerOptions Parse(string[] args)

@@ -124,6 +124,12 @@
   <data name="AllModels" xml:space="preserve">
     <value>All models</value>
   </data>
+  <data name="AllFuelTypes" xml:space="preserve">
+    <value>All fuels</value>
+  </data>
+  <data name="AllTransmissions" xml:space="preserve">
+    <value>All transmissions</value>
+  </data>
   <data name="Sell" xml:space="preserve">
     <value>Sell</value>
   </data>
@@ -221,6 +227,43 @@
   </data>
   <data name="ErrorLoadingModels" xml:space="preserve">
     <value>Unable to load model options</value>
+  </data>
+  <!-- Listings year range -->
+  <data name="ModelYears" xml:space="preserve">
+    <value>Model year</value>
+  </data>
+  <data name="YearFromLabel" xml:space="preserve">
+    <value>From year</value>
+  </data>
+  <data name="YearToLabel" xml:space="preserve">
+    <value>To year</value>
+  </data>
+  <data name="YearRangeInvalidFormat" xml:space="preserve">
+    <value>Enter a year from 1886 to 9999.</value>
+  </data>
+  <data name="YearRangeInverted" xml:space="preserve">
+    <value>The start year must be earlier than the end year.</value>
+  </data>
+  <data name="MileageRange" xml:space="preserve">
+    <value>Mileage range (km)</value>
+  </data>
+  <data name="MileageFrom" xml:space="preserve">
+    <value>Mileage from in kilometers</value>
+  </data>
+  <data name="MileageTo" xml:space="preserve">
+    <value>Mileage to in kilometers</value>
+  </data>
+  <data name="MileageFromPlaceholder" xml:space="preserve">
+    <value>From, km</value>
+  </data>
+  <data name="MileageToPlaceholder" xml:space="preserve">
+    <value>To, km</value>
+  </data>
+  <data name="InvalidMileageRange" xml:space="preserve">
+    <value>Enter whole kilometers from 0 to 2147483647</value>
+  </data>
+  <data name="InvertedMileageRange" xml:space="preserve">
+    <value>Minimum mileage cannot be greater than maximum mileage</value>
   </data>
   <data name="NotFound" xml:space="preserve">
     <value>Not found</value>

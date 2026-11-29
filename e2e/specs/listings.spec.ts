@@ -1,5 +1,12 @@
 import { test, expect, type Locator, type Page, type Route } from "@playwright/test";
-import { gotoApp, ensurePreferences, DEFAULT_PREFERENCES, normalizeSpaces, pollLoadedImages } from "../helpers/app";
+import {
+  gotoApp,
+  ensurePreferences,
+  seedPreferences,
+  DEFAULT_PREFERENCES,
+  normalizeSpaces,
+  pollLoadedImages,
+} from "../helpers/app";
 
 type ListingCard = {
   id: number;
@@ -58,6 +65,29 @@ const selectByMakeAndModel = (listings: ListingCard[], make: string | null, mode
   return filteredListings;
 };
 
+// Only valid bounds ever reach the mocked API: the screen validates locally first.
+const parseMileageParam = (value: string | null): number | null => {
+  if (value === null) {
+    return null;
+  }
+
+  const normalized = value.trim();
+  if (normalized.length === 0) {
+    return null;
+  }
+
+  const parsed = Number(normalized);
+  return Number.isInteger(parsed) ? parsed : null;
+};
+
+const selectByMileageRange = (
+  listings: ListingCard[],
+  mileageFrom: number | null,
+  mileageTo: number | null,
+): ListingCard[] => listings.filter((listing) =>
+  (mileageFrom === null || listing.mileage >= mileageFrom) &&
+  (mileageTo === null || listing.mileage <= mileageTo));
+
 const createPagedResponse = (listings: ListingCard[], page: number, pageSize: number) => {
   const totalCount = listings.length;
   const totalPages = totalCount === 0 ? 0 : Math.ceil(totalCount / pageSize);
@@ -115,6 +145,53 @@ const routeModelOptions = async (route: Route, listings: ListingCard[]) => {
   await route.fulfill({ json: createModelOptions(listings, make) });
 };
 
+type RequestedPage = {
+  page: number;
+  make: string | null;
+  model: string | null;
+  sort: string | null;
+  mileageFrom: number | null;
+  mileageTo: number | null;
+};
+
+// Mocks the make/model option routes plus the paged listings route with the same
+// filter-before-count-and-paging order the API implements.
+const mockListingsRoutes = async (
+  page: Page,
+  listings: ListingCard[],
+  requested: RequestedPage[],
+): Promise<void> => {
+  await page.route("**/api/listings/makes", async route => {
+    await route.fulfill({ json: createMakeOptions(listings) });
+  });
+  await page.route("**/api/listings/models*", async route => routeModelOptions(route, listings));
+  await page.route("**/api/listings/page*", async route => {
+    const url = new URL(route.request().url());
+    const make = normalizeFilter(url.searchParams.get("make"));
+    const model = normalizeFilter(url.searchParams.get("model"));
+    const sort = url.searchParams.get("sort");
+    const mileageFrom = parseMileageParam(url.searchParams.get("mileageFrom"));
+    const mileageTo = parseMileageParam(url.searchParams.get("mileageTo"));
+    const pageNumber = Number(url.searchParams.get("page") ?? "1");
+    const pageSize = Number(url.searchParams.get("pageSize") ?? PAGE_SIZE.toString());
+    if (model !== null && make === null) {
+      await route.fulfill({ status: 400, json: PROBLEM_DETAILS });
+      return;
+    }
+
+    requested.push({ page: pageNumber, make, model, sort, mileageFrom, mileageTo });
+
+    const mileageFiltered = selectByMileageRange(
+      selectByMakeAndModel(listings, make, model),
+      mileageFrom,
+      mileageTo,
+    );
+    await route.fulfill({
+      json: createPagedResponse(orderListings(mileageFiltered, sort), pageNumber, pageSize),
+    });
+  });
+};
+
 const selectComboboxOption = async (page: Page, combobox: Locator, optionText: string) => {
   await combobox.click();
   await combobox.fill(optionText);
@@ -164,6 +241,8 @@ test.describe("Listings screen", () => {
     await expect(sortFilter.locator("option")).toHaveText(["Default order", "Newest first", "Oldest first"]);
     await expect(sortFilter).toHaveValue("");
     await expect(sortFilter.locator("option:checked")).toHaveText("Default order");
+    await expect(page.locator("#listings-fuel-filter option")).toHaveText(["All fuels", "Petrol", "Diesel", "Electric", "Hybrid"]);
+    await expect(page.locator("#listings-transmission-filter option")).toHaveText(["All transmissions", "Automatic", "Manual"]);
   });
 
   test("back button returns home", async ({ page }) => {
@@ -1061,6 +1140,303 @@ test.describe("Listings screen", () => {
     expect(failedPageRequests.length).toBeGreaterThanOrEqual(2);
   });
 
+  test("mileage range applies on blur, composes with make and sort, and resets the page", async ({ page }) => {
+    const allListings: ListingCard[] = Array.from({ length: 12 }, (_, index) => ({
+      id: index + 1,
+      make: index % 2 === 0 ? "Tesla" : "BMW",
+      model: `Model ${(index + 1).toString()}`,
+      trimOrVariant: "Base",
+      year: 2025 - (index % 4),
+      price: 30000 + index,
+      originalCurrencyCode: "USD",
+      mileage: 2000 * (index + 1),
+      fuelType: "Petrol",
+      transmission: "Automatic",
+      location: "Kyiv, Ukraine",
+      imageUrl: "/images/vehicles/default.svg",
+      isNew: index % 3 === 0,
+    }));
+    const requested: RequestedPage[] = [];
+    await mockListingsRoutes(page, allListings, requested);
+
+    await gotoApp(page, "/listings", ".listings-page");
+    await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
+
+    const mileageFrom = page.locator("#listings-mileage-from");
+    const mileageTo = page.locator("#listings-mileage-to");
+    const pageIndicator = page.locator(".pagination-indicator");
+    const sortFilter = page.locator("#listings-sort-filter");
+    const makeFilter = page.locator("#listings-make-filter");
+
+    await expect(page.locator(".listing-card")).toHaveCount(8);
+    await expect(pageIndicator).toHaveText("Page 1 of 2");
+    await page.getByRole("button", { name: "Next" }).click();
+    await expect(pageIndicator).toHaveText("Page 2 of 2");
+
+    // Typing a draft must not fetch listings.
+    const requestsBeforeApply = requested.length;
+    await mileageFrom.fill("10000");
+    expect(requested.length).toBe(requestsBeforeApply);
+
+    // Blur applies the bound, resets the page to 1, and keeps the sort.
+    // mileages 2000..24000 -> the 8 listings >= 10000 fit exactly on page 1.
+    await mileageTo.click();
+    await expect(page.locator(".listing-card")).toHaveCount(8);
+    await expect(pageIndicator).toHaveText("Page 1 of 1");
+    expect(requested.at(-1)).toEqual({
+      page: 1, make: null, model: null, sort: null, mileageFrom: 10000, mileageTo: null,
+    });
+
+    // Enter applies the upper bound; the blur that follows must not fetch again.
+    await mileageTo.fill("18000");
+    await mileageTo.press("Enter");
+    await expect(page.locator(".listing-card")).toHaveCount(5);
+
+    // Clicking outside commits the same normalized bounds without an extra request.
+    await page.locator(".mileage-filter-heading").click();
+
+    // The range composes with make and model-year sort.
+    await selectComboboxOption(page, makeFilter, "Tesla");
+    await expect(page.locator(".listing-card")).toHaveCount(3);
+    expect(requested.filter((item) =>
+      item.mileageFrom === 10000 && item.mileageTo === 18000 && item.make === null).length).toBe(1);
+    await sortFilter.selectOption("year-desc");
+    await expect(page.locator(".model-heading")).toHaveText([
+      "Model 5 Base",
+      "Model 9 Base",
+      "Model 7 Base",
+    ]);
+    expect(requested.at(-1)).toEqual({
+      page: 1, make: "Tesla", model: null, sort: "year-desc", mileageFrom: 10000, mileageTo: 18000,
+    });
+
+    // A blank bound clears that bound only.
+    await mileageFrom.fill("");
+    await mileageFrom.press("Enter");
+    await expect(page.locator(".listing-card")).toHaveCount(5);
+    await expect(sortFilter).toHaveValue("year-desc");
+    expect(requested.at(-1)).toEqual({
+      page: 1, make: "Tesla", model: null, sort: "year-desc", mileageFrom: null, mileageTo: 18000,
+    });
+  });
+
+  test("invalid mileage input shows an accessible error, sends no request, and keeps the current results", async ({ page }) => {
+    const allListings: ListingCard[] = [
+      { id: 1, make: "Tesla", model: "Model 3", trimOrVariant: "Long Range", year: 2023, price: 45000, originalCurrencyCode: "USD", mileage: 1000, fuelType: "Electric", transmission: "Automatic", location: "Kyiv, Ukraine", imageUrl: "/images/vehicles/tesla-model-3.svg", isNew: true },
+      { id: 2, make: "BMW", model: "X5", trimOrVariant: "xDrive40i", year: 2022, price: 62000, originalCurrencyCode: "USD", mileage: 5000, fuelType: "Petrol", transmission: "Automatic", location: "Lviv, Ukraine", imageUrl: "/images/vehicles/bmw-x5.svg", isNew: false },
+      { id: 3, make: "Audi", model: "Q5", trimOrVariant: "S line", year: 2021, price: 43000, originalCurrencyCode: "USD", mileage: 9000, fuelType: "Diesel", transmission: "Automatic", location: "Odesa, Ukraine", imageUrl: "/images/vehicles/default.svg", isNew: false },
+    ];
+    const requested: RequestedPage[] = [];
+    await mockListingsRoutes(page, allListings, requested);
+
+    await gotoApp(page, "/listings", ".listings-page");
+    await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
+    await expect(page.locator(".listing-card")).toHaveCount(3);
+
+    const mileageFrom = page.locator("#listings-mileage-from");
+    const mileageTo = page.locator("#listings-mileage-to");
+    const requestsBeforeInvalid = requested.length;
+
+    for (const invalidValue of ["abc", "-100", "12.5", "1e3", "99999999999", "2147483648"]) {
+      await mileageFrom.fill(invalidValue);
+      await mileageTo.click();
+      await expect(page.locator(".mileage-filter-error")).toBeVisible();
+      await expect(page.locator(".mileage-filter-error")).toContainText(/whole kilometers/i);
+      await expect(mileageFrom).toHaveAttribute("aria-invalid", "true");
+      await expect(mileageFrom).toHaveAttribute("aria-describedby", "listings-mileage-error");
+      await expect(page.locator(".listing-card")).toHaveCount(3);
+      await expect(page.locator(".result-count")).toContainText("3 results");
+      expect(requested.length, `invalid mileage draft ${invalidValue}`).toBe(requestsBeforeInvalid);
+      await mileageFrom.fill("");
+      await mileageTo.press("Escape");
+      expect(requested.length, `clearing invalid mileage draft ${invalidValue}`).toBe(requestsBeforeInvalid);
+    }
+
+    // Blurring the lower bound while the upper bound is inverted applies the valid
+    // lower bound only, then reports the inverted draft without fetching again.
+    await mileageFrom.fill("5000");
+    await mileageTo.fill("1000");
+    await expect(page.locator(".listing-card")).toHaveCount(2);
+    expect(requested.at(-1)).toEqual({
+      page: 1, make: null, model: null, sort: null, mileageFrom: 5000, mileageTo: null,
+    });
+    const requestsAfterValidBound = requested.length;
+
+    await expect(page.locator(".mileage-filter-error")).toContainText(/cannot be greater/i);
+    await mileageTo.press("Enter");
+    await expect(page.locator(".mileage-filter-error")).toContainText(/cannot be greater/i);
+    expect(requested.length).toBe(requestsAfterValidBound);
+
+    // The last valid results stay visible while the draft is invalid.
+    await expect(page.locator(".listing-card")).toHaveCount(2);
+    await expect(page.locator(".result-count")).toContainText("2 results");
+
+    // Escape discards the invalid draft and restores the applied bounds.
+    await mileageTo.press("Escape");
+    await expect(mileageFrom).toHaveValue("5000");
+    await expect(mileageTo).toHaveValue("");
+    await expect(page.locator(".mileage-filter-error")).toHaveCount(0);
+    expect(requested.length).toBe(requestsAfterValidBound);
+
+    // The inverted draft is then corrected and applied.
+    await mileageTo.fill("8000");
+    await mileageTo.press("Enter");
+    await expect(page.locator(".mileage-filter-error")).toHaveCount(0);
+    await expect(page.locator(".listing-card")).toHaveCount(1);
+    expect(requested.length).toBe(requestsAfterValidBound + 1);
+    expect(requested.at(-1)).toEqual({
+      page: 1, make: null, model: null, sort: null, mileageFrom: 5000, mileageTo: 8000,
+    });
+  });
+
+  test("390px mileage Enter applies once, normalizes the draft, and stays in the viewport", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+
+    const allListings: ListingCard[] = Array.from({ length: 6 }, (_, index) => ({
+      id: index + 1,
+      make: "Tesla",
+      model: `Model ${(index + 1).toString()}`,
+      trimOrVariant: "Base",
+      year: 2024 - index,
+      price: 30000 + index,
+      originalCurrencyCode: "USD",
+      mileage: 3000 * index + 1000,
+      fuelType: "Electric",
+      transmission: "Automatic",
+      location: "Kyiv, Ukraine",
+      imageUrl: "/images/vehicles/tesla-model-3.svg",
+      isNew: index % 2 === 0,
+    }));
+    const requested: RequestedPage[] = [];
+    await mockListingsRoutes(page, allListings, requested);
+
+    await gotoApp(page, "/listings", ".listings-page");
+    await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
+
+    const mileageFrom = page.locator("#listings-mileage-from");
+    const mileageTo = page.locator("#listings-mileage-to");
+    const requestsBeforeApply = requested.length;
+
+    await mileageFrom.fill(" 3000 ");
+    expect(requested.length).toBe(requestsBeforeApply);
+    await mileageFrom.press("Enter");
+    await expect.poll(() => requested.length).toBe(requestsBeforeApply + 1);
+    await expect(mileageFrom).toHaveValue("3000");
+    await expect(page.locator(".listing-card")).toHaveCount(5);
+
+    // Clicking outside blurs the input and re-commits the same normalized bounds
+    // without fetching; the next deliberate change adds exactly one request.
+    await page.locator(".mileage-filter-heading").click();
+    const sortFilter = page.locator("#listings-sort-filter");
+    await sortFilter.selectOption("year-desc");
+    await expect(page.locator(".listing-card")).toHaveCount(5);
+    expect(requested.filter((item) =>
+      item.mileageFrom === 3000 && item.mileageTo === null && item.sort === null).length).toBe(1);
+    expect(requested.at(-1)).toEqual({
+      page: 1, make: null, model: null, sort: "year-desc", mileageFrom: 3000, mileageTo: null,
+    });
+
+    const viewport = page.viewportSize();
+    expect(viewport).not.toBeNull();
+    const overflow = await page.evaluate(
+      () => Math.max(0, document.documentElement.scrollWidth - window.innerWidth),
+    );
+    expect(overflow).toBe(0);
+
+    const barBounds = await page.locator(".mileage-filter").boundingBox();
+    expect(barBounds).not.toBeNull();
+    expect(barBounds!.x).toBeGreaterThanOrEqual(0);
+    expect(Math.ceil(barBounds!.x + barBounds!.width)).toBeLessThanOrEqual(viewport!.width);
+
+    const fromBounds = await mileageFrom.boundingBox();
+    const toBounds = await mileageTo.boundingBox();
+    expect(fromBounds).not.toBeNull();
+    expect(toBounds).not.toBeNull();
+    for (const bounds of [fromBounds!, toBounds!]) {
+      expect(bounds.x).toBeGreaterThanOrEqual(0);
+      expect(Math.ceil(bounds.x + bounds.width)).toBeLessThanOrEqual(viewport!.width);
+      expect(bounds.height).toBeGreaterThanOrEqual(40);
+      expect(bounds.width).toBeGreaterThanOrEqual(120);
+    }
+    expect(toBounds!.x).toBeGreaterThan(fromBounds!.x);
+  });
+
+  test("mileage controls, error text, and geometry are localized for EN, UK, and RU at 390px and 1440px", async ({ page }) => {
+    const locales = [
+      {
+        label: "en",
+        preferences: DEFAULT_PREFERENCES,
+        group: "Mileage range (km)",
+        fromPlaceholder: "From, km",
+        toPlaceholder: "To, km",
+        fromName: "Mileage from in kilometers",
+        toName: "Mileage to in kilometers",
+        invalid: /whole kilometers/i,
+      },
+      {
+        label: "uk",
+        preferences: { Language: "uk", RegionalFormat: "uk-UA", CurrencyCode: "UAH" },
+        group: "Пробіг (км)",
+        fromPlaceholder: "Від, км",
+        toPlaceholder: "До, км",
+        fromName: "Пробіг від у кілометрах",
+        toName: "Пробіг до у кілометрах",
+        invalid: /цілі кілометри/i,
+      },
+      {
+        label: "ru",
+        preferences: { Language: "ru", RegionalFormat: "ru-RU", CurrencyCode: "UAH" },
+        group: "Пробег (км)",
+        fromPlaceholder: "От, км",
+        toPlaceholder: "До, км",
+        fromName: "Пробег от в километрах",
+        toName: "Пробег до в километрах",
+        invalid: /целые километры/i,
+      },
+    ];
+
+    for (const locale of locales) {
+      for (const viewportSize of [{ width: 390, height: 844 }, { width: 1440, height: 900 }]) {
+        await page.setViewportSize(viewportSize);
+        await gotoApp(page, "/listings", ".listings-page");
+        await seedPreferences(page, locale.preferences, ".listings-page");
+
+        const mileageFrom = page.locator("#listings-mileage-from");
+        const mileageTo = page.locator("#listings-mileage-to");
+
+        await expect(page.getByRole("group", { name: locale.group })).toBeVisible();
+        await expect(mileageFrom).toHaveAccessibleName(locale.fromName);
+        await expect(mileageTo).toHaveAccessibleName(locale.toName);
+        await expect(mileageFrom).toHaveAttribute("placeholder", locale.fromPlaceholder);
+        await expect(mileageTo).toHaveAttribute("placeholder", locale.toPlaceholder);
+
+        await mileageFrom.fill("abc");
+        await expect(page.locator(".mileage-filter-error")).toContainText(locale.invalid);
+        await expect(page.getByRole("alert")).toContainText(locale.invalid);
+        await mileageFrom.press("Escape");
+        await expect(page.locator(".mileage-filter-error")).toHaveCount(0);
+
+        const overflow = await page.evaluate(
+          () => Math.max(0, document.documentElement.scrollWidth - window.innerWidth),
+        );
+        expect(overflow, `mileage horizontal overflow for ${locale.label} at ${viewportSize.width}px`).toBe(0);
+
+        for (const selector of [".mileage-filter", "#listings-mileage-from", "#listings-mileage-to"]) {
+          const bounds = await page.locator(selector).boundingBox();
+          expect(bounds, `${selector} bounds for ${locale.label} at ${viewportSize.width}px`).not.toBeNull();
+          expect(bounds!.x).toBeGreaterThanOrEqual(0);
+          expect(Math.ceil(bounds!.x + bounds!.width), `${selector} width for ${locale.label}`).toBeLessThanOrEqual(viewportSize.width);
+        }
+
+        for (const selector of ["#listings-mileage-from", "#listings-mileage-to"]) {
+          const bounds = await page.locator(selector).boundingBox();
+          expect(bounds!.height).toBeGreaterThanOrEqual(40);
+          expect(bounds!.width).toBeGreaterThanOrEqual(120);
+        }
+      }
+    }
+  });
+
   test("live listings filter selects a seeded make through web proxy and clears", async ({ page }) => {
     await gotoApp(page, "/listings", ".listings-page");
     await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
@@ -1074,5 +1450,399 @@ test.describe("Listings screen", () => {
     await selectComboboxOption(page, makeFilter, "All makes");
     await expect(page.locator(".listing-card")).toHaveCount(8);
     expect(normalizeSpaces(await page.locator(".result-count").innerText())).toBe("8 results");
+  });
+
+  test("year range filters, resets page, preserves filters, and rejects invalid input locally", async ({ page }) => {
+    const allListings: ListingCard[] = [
+      { id: 1, make: "Tesla", model: "Model 3", trimOrVariant: "Long Range", year: 2019, price: 38000, originalCurrencyCode: "USD", mileage: 61000, fuelType: "Electric", transmission: "Automatic", location: "Kyiv, Ukraine", imageUrl: "/images/vehicles/tesla-model-3.svg", isNew: false },
+      { id: 2, make: "Tesla", model: "Model 3", trimOrVariant: "Standard", year: 2021, price: 41000, originalCurrencyCode: "USD", mileage: 44000, fuelType: "Electric", transmission: "Automatic", location: "Kyiv, Ukraine", imageUrl: "/images/vehicles/tesla-model-3.svg", isNew: false },
+      { id: 3, make: "Tesla", model: "Model Y", trimOrVariant: "Long Range", year: 2022, price: 49000, originalCurrencyCode: "USD", mileage: 31000, fuelType: "Electric", transmission: "Automatic", location: "Lviv, Ukraine", imageUrl: "/images/vehicles/tesla-model-3.svg", isNew: false },
+      { id: 4, make: "Tesla", model: "Model Y", trimOrVariant: "Performance", year: 2023, price: 55000, originalCurrencyCode: "USD", mileage: 18000, fuelType: "Electric", transmission: "Automatic", location: "Odesa, Ukraine", imageUrl: "/images/vehicles/tesla-model-3.svg", isNew: true },
+      { id: 5, make: "Tesla", model: "Model S", trimOrVariant: "Plaid", year: 2024, price: 92000, originalCurrencyCode: "USD", mileage: 8000, fuelType: "Electric", transmission: "Automatic", location: "Kyiv, Ukraine", imageUrl: "/images/vehicles/tesla-model-3.svg", isNew: true },
+      { id: 6, make: "BMW", model: "X5", trimOrVariant: "xDrive40i", year: 2020, price: 58000, originalCurrencyCode: "USD", mileage: 52000, fuelType: "Petrol", transmission: "Automatic", location: "Kharkiv, Ukraine", imageUrl: "/images/vehicles/bmw-x5.svg", isNew: false },
+      { id: 7, make: "BMW", model: "X5", trimOrVariant: "xDrive30d", year: 2022, price: 61000, originalCurrencyCode: "USD", mileage: 36000, fuelType: "Diesel", transmission: "Automatic", location: "Dnipro, Ukraine", imageUrl: "/images/vehicles/bmw-x5.svg", isNew: false },
+      { id: 8, make: "BMW", model: "X3", trimOrVariant: "M40i", year: 2023, price: 54000, originalCurrencyCode: "USD", mileage: 24000, fuelType: "Petrol", transmission: "Automatic", location: "Poltava, Ukraine", imageUrl: "/images/vehicles/default.svg", isNew: false },
+      { id: 9, make: "BMW", model: "i4", trimOrVariant: "eDrive40", year: 2024, price: 51000, originalCurrencyCode: "USD", mileage: 12000, fuelType: "Electric", transmission: "Automatic", location: "Vinnytsia, Ukraine", imageUrl: "/images/vehicles/default.svg", isNew: true },
+      { id: 10, make: "Audi", model: "Q5", trimOrVariant: "S line", year: 2018, price: 33000, originalCurrencyCode: "USD", mileage: 88000, fuelType: "Diesel", transmission: "Automatic", location: "Chernihiv, Ukraine", imageUrl: "/images/vehicles/default.svg", isNew: false },
+    ];
+    const requestedQueries: string[] = [];
+
+    const parseYearParam = (url: URL, name: string): number | null => {
+      const raw = normalizeFilter(url.searchParams.get(name));
+      if (raw === null) {
+        return null;
+      }
+
+      const value = Number(raw);
+      return Number.isInteger(value) ? value : Number.NaN;
+    };
+
+    const filterByYear = (listings: ListingCard[], yearFrom: number | null, yearTo: number | null): ListingCard[] => {
+      return listings.filter((listing) =>
+        (yearFrom === null || Number.isNaN(yearFrom) || listing.year >= yearFrom) &&
+        (yearTo === null || Number.isNaN(yearTo) || listing.year <= yearTo));
+    };
+
+    await page.route("**/api/listings/makes", async route => {
+      await route.fulfill({ json: createMakeOptions(allListings) });
+    });
+    await page.route("**/api/listings/models*", async route => routeModelOptions(route, allListings));
+    await page.route("**/api/listings/page*", async route => {
+      const url = new URL(route.request().url());
+      requestedQueries.push(url.searchParams.toString());
+
+      const make = normalizeFilter(url.searchParams.get("make"));
+      const model = normalizeFilter(url.searchParams.get("model"));
+      const sort = url.searchParams.get("sort");
+      const yearFrom = parseYearParam(url, "yearFrom");
+      const yearTo = parseYearParam(url, "yearTo");
+      const pageNumber = Number(url.searchParams.get("page") ?? "1");
+      const pageSize = Number(url.searchParams.get("pageSize") ?? PAGE_SIZE.toString());
+
+      // Mirrors the API validation for direct callers so the mock cannot hide a client mistake.
+      if ((model !== null && make === null)
+        || Number.isNaN(yearFrom)
+        || Number.isNaN(yearTo)
+        || (yearFrom !== null && yearTo !== null && yearFrom > yearTo)) {
+        await route.fulfill({ status: 400, json: PROBLEM_DETAILS });
+        return;
+      }
+
+      const filtered = filterByYear(selectByMakeAndModel(allListings, make, model), yearFrom, yearTo);
+      await route.fulfill({ json: createPagedResponse(orderListings(filtered, sort), pageNumber, pageSize) });
+    });
+
+    await gotoApp(page, "/listings", ".listings-page");
+    await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
+
+    const yearFromInput = page.locator("#listings-year-from");
+    const yearToInput = page.locator("#listings-year-to");
+    const yearError = page.locator("#listings-year-range-error");
+    const pageIndicator = page.locator(".pagination-indicator");
+    const nextButton = page.getByRole("button", { name: "Next" });
+    const makeFilter = page.locator("#listings-make-filter");
+    const modelFilter = page.locator("#listings-model-filter");
+    const sortFilter = page.locator("#listings-sort-filter");
+
+    // Applying a filter starts an asynchronous reload. The request log and the result count
+    // are read only after these auto-retrying locator assertions confirm that the request was
+    // issued and the settled results are rendered, so the test never inspects a stale request
+    // or a transient "Loading..." count.
+    const expectSettledFilterRequest = async (
+      expectedRequestCount: number,
+      cardCount: number,
+      resultCountText: string,
+    ) => {
+      await expect.poll(() => requestedQueries.length).toBe(expectedRequestCount);
+      await expect(page.locator(".result-count")).toHaveText(resultCountText);
+      await expect(page.locator(".listing-card")).toHaveCount(cardCount);
+      await expect(page.locator(".listings-page")).toHaveAttribute("data-lacuna-loading", "false");
+    };
+
+    await expect(page.getByRole("group", { name: "Model year" })).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "From year" })).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "To year" })).toBeVisible();
+    await expect(pageIndicator).toHaveText("Page 1 of 2");
+    expect(requestedQueries[0]).not.toContain("yearFrom");
+    expect(requestedQueries[0]).not.toContain("yearTo");
+
+    // Page 2 first, so that applying a year bound can prove the page reset.
+    await nextButton.click();
+    await expect(pageIndicator).toHaveText("Page 2 of 2");
+
+    // One-sided lower bound applied with Enter: resets to page 1 and keeps no upper bound.
+    const requestsAfterPage2 = requestedQueries.length;
+    await yearFromInput.fill("2022");
+    await yearFromInput.press("Enter");
+    await expectSettledFilterRequest(requestsAfterPage2 + 1, 6, "6 results");
+    await expect(pageIndicator).toHaveText("Page 1 of 1");
+    let lastQuery = requestedQueries[requestedQueries.length - 1];
+    expect(lastQuery).toContain("yearFrom=2022");
+    expect(lastQuery).not.toContain("yearTo");
+    expect(lastQuery).toContain("page=1");
+    // The page reset is real: no page 2 request was ever issued with the new bound.
+    expect(requestedQueries.some((query) => query.includes("yearFrom=2022") && query.includes("page=2"))).toBe(false);
+
+    // Upper bound applied with blur: both bounds compose with the existing filters.
+    const requestsBeforeUpperBound = requestedQueries.length;
+    await yearToInput.fill("2023");
+    await yearToInput.blur();
+    await expectSettledFilterRequest(requestsBeforeUpperBound + 1, 4, "4 results");
+    lastQuery = requestedQueries[requestedQueries.length - 1];
+    expect(lastQuery).toContain("yearFrom=2022");
+    expect(lastQuery).toContain("yearTo=2023");
+
+    // Make selection keeps the applied year bounds.
+    const requestsBeforeMake = requestedQueries.length;
+    await selectComboboxOption(page, makeFilter, "Tesla");
+    await expectSettledFilterRequest(requestsBeforeMake + 1, 2, "2 results");
+    lastQuery = requestedQueries[requestedQueries.length - 1];
+    expect(lastQuery).toContain("make=Tesla");
+    expect(lastQuery).toContain("yearFrom=2022");
+    expect(lastQuery).toContain("yearTo=2023");
+
+    // Sort selection keeps the applied make and year bounds.
+    const requestsBeforeSort = requestedQueries.length;
+    await sortFilter.selectOption("year-desc");
+    await expectSettledFilterRequest(requestsBeforeSort + 1, 2, "2 results");
+    await expect(page.locator(".model-heading")).toHaveText(["Model Y Performance", "Model Y Long Range"]);
+    lastQuery = requestedQueries[requestedQueries.length - 1];
+    expect(lastQuery).toContain("make=Tesla");
+    expect(lastQuery).toContain("sort=year-desc");
+    expect(lastQuery).toContain("yearFrom=2022");
+    expect(lastQuery).toContain("yearTo=2023");
+
+    // Out-of-range input is rejected locally: inline error, no request, last results preserved.
+    const requestsBeforeInvalid = requestedQueries.length;
+    const cardTextBeforeInvalid = await page.locator(".model-heading").allInnerTexts();
+    await yearFromInput.fill("1885");
+    await yearFromInput.blur();
+
+    await expect(yearError).toBeVisible();
+    expect(normalizeSpaces(await yearError.innerText())).toBe("Enter a year from 1886 to 9999.");
+    await expect(yearFromInput).toHaveAttribute("aria-invalid", "true");
+    await expect(yearFromInput).toHaveAttribute("aria-describedby", "listings-year-range-error");
+    await expect(page.locator(".listings-page")).toHaveAttribute("data-lacuna-loading", "false");
+    // A short settle window so that an unexpected request would have appeared in the log.
+    await page.waitForTimeout(500);
+    expect(requestedQueries.length).toBe(requestsBeforeInvalid);
+    expect(await page.locator(".model-heading").allInnerTexts()).toEqual(cardTextBeforeInvalid);
+    await expect(yearFromInput).toHaveValue("1885");
+
+    // Inverted bounds are also rejected locally.
+    await yearFromInput.fill("2024");
+    await yearFromInput.press("Enter");
+    await expect(yearError).toBeVisible();
+    expect(normalizeSpaces(await yearError.innerText())).toBe("The start year must be earlier than the end year.");
+    await expect(yearToInput).toHaveAttribute("aria-invalid", "true");
+    await page.waitForTimeout(500);
+    expect(requestedQueries.length).toBe(requestsBeforeInvalid);
+
+    // Correcting a bound applies both current bounds and clears the error. The reload is
+    // asynchronous, so the count and the final query are inspected only once the settled
+    // single-card result is rendered.
+    await yearToInput.fill("2025");
+    await yearToInput.press("Enter");
+    await expect(yearError).toHaveCount(0);
+    await expect(yearFromInput).toHaveAttribute("aria-invalid", "false");
+    await expect(yearToInput).toHaveAttribute("aria-invalid", "false");
+    await expectSettledFilterRequest(requestsBeforeInvalid + 1, 1, "1 result");
+    await expect(page.locator(".model-heading")).toHaveText(["Model S Plaid"]);
+    lastQuery = requestedQueries[requestedQueries.length - 1];
+    expect(lastQuery).toContain("yearFrom=2024");
+    expect(lastQuery).toContain("yearTo=2025");
+    expect(lastQuery).toContain("make=Tesla");
+    expect(lastQuery).toContain("sort=year-desc");
+    expect(lastQuery).toContain("page=1");
+
+    // Clearing only the lower bound leaves a one-sided upper bound applied.
+    const requestsAfterCorrectedRange = requestedQueries.length;
+    await yearFromInput.fill("");
+    await yearFromInput.press("Enter");
+    await expectSettledFilterRequest(requestsAfterCorrectedRange + 1, 5, "5 results");
+    lastQuery = requestedQueries[requestedQueries.length - 1];
+    expect(lastQuery).toContain("yearTo=2025");
+    expect(lastQuery).not.toContain("yearFrom");
+
+    // Clearing the upper bound removes the year filter and keeps make and sort.
+    const requestsAfterLowerClear = requestedQueries.length;
+    await yearToInput.fill("");
+    await yearToInput.press("Enter");
+    await expectSettledFilterRequest(requestsAfterLowerClear + 1, 5, "5 results");
+    lastQuery = requestedQueries[requestedQueries.length - 1];
+    expect(lastQuery).not.toContain("yearFrom");
+    expect(lastQuery).not.toContain("yearTo");
+    expect(lastQuery).toContain("make=Tesla");
+    expect(lastQuery).toContain("sort=year-desc");
+
+    // Model selection keeps make and sort, and composes with the year bounds in one request.
+    const requestsBeforeModel = requestedQueries.length;
+    await expect(modelFilter).toBeVisible();
+    await expect(modelFilter).toBeEnabled();
+    await selectComboboxOption(page, modelFilter, "Model 3");
+    await expect(modelFilter).toHaveValue("Model 3");
+    await expectSettledFilterRequest(requestsBeforeModel + 1, 2, "2 results");
+
+    const requestsBeforeFinalRange = requestedQueries.length;
+    await yearFromInput.fill("2020");
+    await yearFromInput.press("Enter");
+    await expectSettledFilterRequest(requestsBeforeFinalRange + 1, 1, "1 result");
+
+    const requestsBeforeFinalUpperBound = requestedQueries.length;
+    await yearToInput.fill("2023");
+    await yearToInput.press("Enter");
+    await expectSettledFilterRequest(requestsBeforeFinalUpperBound + 1, 1, "1 result");
+
+    lastQuery = requestedQueries[requestedQueries.length - 1];
+    const composedFilters = new URLSearchParams(lastQuery);
+    expect(composedFilters.get("make")).toBe("Tesla");
+    expect(composedFilters.get("model")).toBe("Model 3");
+    expect(composedFilters.get("yearFrom")).toBe("2020");
+    expect(composedFilters.get("yearTo")).toBe("2023");
+    expect(composedFilters.get("sort")).toBe("year-desc");
+    expect(composedFilters.get("page")).toBe("1");
+    expect(composedFilters.get("pageSize")).toBe(PAGE_SIZE.toString());
+    await expect(page.locator(".listing-card")).toHaveCount(1);
+    await expect(page.locator(".make-label")).toHaveText(["Tesla"]);
+    await expect(page.locator(".model-heading")).toHaveText(["Model 3 Standard"]);
+  });
+
+  test("390px and 1440px year range stay inside the viewport when a model is selected", async ({ page }) => {
+    const allListings: ListingCard[] = [
+      { id: 1, make: "Tesla", model: "Model 3", trimOrVariant: "Long Range", year: 2022, price: 45000, originalCurrencyCode: "USD", mileage: 12000, fuelType: "Electric", transmission: "Automatic", location: "Kyiv, Ukraine", imageUrl: "/images/vehicles/tesla-model-3.svg", isNew: true },
+      { id: 2, make: "Straßenfahrzeugmanufaktur-International", model: "Tiguan Allspace Long Range", trimOrVariant: "R-Line Performance", year: 2021, price: 35000, originalCurrencyCode: "USD", mileage: 18000, fuelType: "Diesel", transmission: "Automatic", location: "Kharkiv, Ukraine", imageUrl: "/images/vehicles/vw-tiguan.svg", isNew: false },
+    ];
+
+    await page.route("**/api/listings/makes", async route => {
+      await route.fulfill({ json: createMakeOptions(allListings) });
+    });
+    await page.route("**/api/listings/models*", async route => routeModelOptions(route, allListings));
+    await page.route("**/api/listings/page*", async route => {
+      const url = new URL(route.request().url());
+      const make = normalizeFilter(url.searchParams.get("make"));
+      const model = normalizeFilter(url.searchParams.get("model"));
+      const pageNumber = Number(url.searchParams.get("page") ?? "1");
+      const pageSize = Number(url.searchParams.get("pageSize") ?? PAGE_SIZE.toString());
+      const filtered = selectByMakeAndModel(allListings, make, model);
+      await route.fulfill({ json: createPagedResponse(filtered, pageNumber, pageSize) });
+    });
+
+    for (const viewportWidth of [390, 1440]) {
+      await page.setViewportSize({ width: viewportWidth, height: 900 });
+      await gotoApp(page, "/listings", ".listings-page");
+      await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
+
+      await selectComboboxOption(page, page.locator("#listings-make-filter"), "Tesla");
+      await selectComboboxOption(page, page.locator("#listings-model-filter"), "Model 3");
+      await expect(page.locator("#listings-model-filter")).toBeVisible();
+
+      const viewport = page.viewportSize();
+      expect(viewport).not.toBeNull();
+
+      const fromBounds = await page.locator("#listings-year-from").boundingBox();
+      const toBounds = await page.locator("#listings-year-to").boundingBox();
+      expect(fromBounds).not.toBeNull();
+      expect(toBounds).not.toBeNull();
+      expect(fromBounds!.x).toBeGreaterThanOrEqual(0);
+      expect(fromBounds!.x + fromBounds!.width).toBeLessThanOrEqual(viewport!.width);
+      expect(toBounds!.x).toBeGreaterThanOrEqual(0);
+      expect(toBounds!.x + toBounds!.width).toBeLessThanOrEqual(viewport!.width);
+      // Both bounds stay on one compact row and keep enough width for a four-digit year.
+      expect(Math.abs(fromBounds!.y - toBounds!.y)).toBeLessThanOrEqual(1);
+      expect(fromBounds!.width).toBeGreaterThanOrEqual(40);
+      expect(toBounds!.width).toBeGreaterThanOrEqual(40);
+
+      const horizontalOverflow = await page.evaluate(
+        () => Math.max(0, document.documentElement.scrollWidth - window.innerWidth));
+      expect(horizontalOverflow).toBe(0);
+    }
+  });
+
+  test("fuel and transmission compose with make, model, sort and paging without navigation", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const template: ListingCard = {
+      id: 1, make: "Tesla", model: "Model 3", trimOrVariant: null,
+      year: 2020, price: 10000, originalCurrencyCode: "USD", mileage: 1000,
+      fuelType: "Electric", transmission: "Automatic", location: null,
+      imageUrl: null, isNew: false,
+    };
+    const allListings = Array.from({ length: 10 }, (_, index): ListingCard => {
+      const id = index + 1;
+      return {
+        ...template, id, year: 2020 + id, mileage: id * 1000,
+        fuelType: id <= 6 ? "Electric" : id <= 9 ? "Petrol" : null,
+        transmission: id === 5 || id === 6 ? "Manual" : "Automatic",
+      };
+    });
+    const requested: Array<{ make: string | null; model: string | null; sort: string | null; fuel: string | null; transmission: string | null; page: number }> = [];
+    const requestedQueries: string[] = [];
+
+    await page.route("**/api/listings/makes", route => route.fulfill({ json: ["Tesla"] }));
+    await page.route("**/api/listings/models*", route => routeModelOptions(route, allListings));
+    await page.route("**/api/listings/page*", async route => {
+      const url = new URL(route.request().url());
+      requestedQueries.push(url.searchParams.toString());
+      const make = normalizeFilter(url.searchParams.get("make"));
+      const model = normalizeFilter(url.searchParams.get("model"));
+      const sort = url.searchParams.get("sort");
+      const fuel = normalizeFilter(url.searchParams.get("fuelType"));
+      const transmission = normalizeFilter(url.searchParams.get("transmission"));
+      const pageNumber = Number(url.searchParams.get("page") ?? "1");
+      requested.push({ make, model, sort, fuel, transmission, page: pageNumber });
+      if (fuel === "Diesel") {
+        await route.fulfill({ status: 400, contentType: "application/problem+json", json: PROBLEM_DETAILS });
+        return;
+      }
+
+      let filtered = selectByMakeAndModel(allListings, make, model);
+      if (fuel !== null) filtered = filtered.filter(listing => listing.fuelType === fuel);
+      if (transmission !== null) filtered = filtered.filter(listing => listing.transmission === transmission);
+      const yearFrom = url.searchParams.has("yearFrom") ? Number(url.searchParams.get("yearFrom")) : null;
+      const yearTo = url.searchParams.has("yearTo") ? Number(url.searchParams.get("yearTo")) : null;
+      const mileageFrom = url.searchParams.has("mileageFrom") ? Number(url.searchParams.get("mileageFrom")) : null;
+      const mileageTo = url.searchParams.has("mileageTo") ? Number(url.searchParams.get("mileageTo")) : null;
+      filtered = filtered.filter(listing =>
+        (yearFrom === null || listing.year >= yearFrom) &&
+        (yearTo === null || listing.year <= yearTo) &&
+        (mileageFrom === null || listing.mileage >= mileageFrom) &&
+        (mileageTo === null || listing.mileage <= mileageTo));
+      await route.fulfill({ json: createPagedResponse(orderListings(filtered, sort), pageNumber, PAGE_SIZE) });
+    });
+
+    await gotoApp(page, "/listings", ".listings-page");
+    await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
+    await selectComboboxOption(page, page.locator("#listings-make-filter"), "Tesla");
+    await selectComboboxOption(page, page.locator("#listings-model-filter"), "Model 3");
+    await page.locator("#listings-sort-filter").selectOption("year-desc");
+    await expect(page.getByRole("combobox", { name: "Fuel", exact: true })).toBeVisible();
+    await expect(page.getByRole("combobox", { name: "Transmission", exact: true })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    await page.getByRole("button", { name: "Next" }).click();
+    await expect(page.locator(".pagination-indicator")).toHaveText("Page 2 of 2");
+
+    const initialUrl = page.url();
+    await page.locator("#listings-fuel-filter").selectOption("Electric");
+    await expect(page.locator(".pagination-indicator")).toHaveText("Page 1 of 1");
+    await expect(page.locator(".listing-card")).toHaveCount(6);
+    await page.locator("#listings-transmission-filter").selectOption("Manual");
+    await expect(page.locator(".listing-card")).toHaveCount(2);
+    expect(requested.at(-1)).toEqual({ make: "Tesla", model: "Model 3", sort: "year-desc", fuel: "Electric", transmission: "Manual", page: 1 });
+
+    await page.locator("#listings-fuel-filter").selectOption("Petrol");
+    await expect(page.locator(".browsing-feedback")).toContainText(/no results/i);
+    await page.locator("#listings-fuel-filter").selectOption("Diesel");
+    await expect(page.getByRole("alert")).toBeVisible();
+    await page.locator("#listings-fuel-filter").selectOption("");
+    await expect(page.locator(".listing-card")).toHaveCount(2);
+    await page.locator("#listings-transmission-filter").selectOption("");
+    await expect(page.locator(".listing-card")).toHaveCount(8);
+    await expect(page.locator(".pagination-indicator")).toHaveText("Page 1 of 2");
+    expect(page.url()).toBe(initialUrl);
+    await expect(page.locator("#listings-make-filter")).toHaveValue("Tesla");
+    await expect(page.locator("#listings-model-filter")).toHaveValue("Model 3");
+    await expect(page.locator("#listings-sort-filter")).toHaveValue("year-desc");
+
+    await page.locator("#listings-year-from").fill("2025");
+    await page.locator("#listings-year-from").press("Enter");
+    await expect(page.locator(".listing-card")).toHaveCount(6);
+    await page.locator("#listings-year-to").fill("2026");
+    await page.locator("#listings-year-to").press("Enter");
+    await expect(page.locator(".listing-card")).toHaveCount(2);
+    await page.locator("#listings-mileage-from").fill("5000");
+    await page.locator("#listings-mileage-from").press("Enter");
+    await page.locator("#listings-mileage-to").fill("5500");
+    await page.locator("#listings-mileage-to").press("Enter");
+    await expect(page.locator(".listing-card")).toHaveCount(1);
+    await page.locator("#listings-fuel-filter").selectOption("Electric");
+    await page.locator("#listings-transmission-filter").selectOption("Manual");
+    await expect(page.locator(".listing-card")).toHaveCount(1);
+    const allFilters = new URLSearchParams(requestedQueries.at(-1));
+    expect(Object.fromEntries(allFilters)).toMatchObject({
+      make: "Tesla", model: "Model 3", sort: "year-desc", yearFrom: "2025", yearTo: "2026",
+      mileageFrom: "5000", mileageTo: "5500", fuelType: "Electric", transmission: "Manual", page: "1",
+    });
+    await expect(page.locator("#listings-make-filter")).toHaveValue("Tesla");
+    await expect(page.locator("#listings-model-filter")).toHaveValue("Model 3");
+    expect(page.url()).toBe(initialUrl);
   });
 });

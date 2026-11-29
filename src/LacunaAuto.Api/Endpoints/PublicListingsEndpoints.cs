@@ -11,9 +11,12 @@ public static class PublicListingsEndpoints
 {
     private const string _sortYearDesc = "year-desc";
     private const string _sortYearAsc = "year-asc";
+    private const string _mileageRangeProblemTitle = "Invalid mileage range parameters.";
     private const int _defaultPage = 1;
     private const int _defaultPageSize = 8;
     private const int _maxPageSize = 24;
+    private const int _minModelYear = 1886;
+    private const int _maxModelYear = 9999;
 
     public static IEndpointRouteBuilder MapPublicListingsEndpoints(this IEndpointRouteBuilder endpoints)
     {
@@ -47,7 +50,7 @@ public static class PublicListingsEndpoints
             .AllowAnonymous()
             .WithName("GetListingsPage")
             .WithSummary("Gets one published listings page for public browsing.")
-            .WithDescription("Returns paged listing card data for published listings. Applies published and optional make/model filters before counting and paging.")
+            .WithDescription("Returns paged published listings. Applies optional make, model, inclusive year and mileage bounds, fuel type, and transmission filters before counting and paging.")
             .Produces<PublicListingsPageDto>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status500InternalServerError);
@@ -150,9 +153,15 @@ public static class PublicListingsEndpoints
     private static async Task<IResult> GetListingsPageAsync(
         string? make,
         string? model,
+        string? yearFrom,
+        string? yearTo,
         string? sort,
+        string? fuelType,
+        string? transmission,
         string? page,
         string? pageSize,
+        string? mileageFrom,
+        string? mileageTo,
         HttpContext context,
         LacunaAutoDbContext dbContext,
         CancellationToken cancellationToken)
@@ -172,10 +181,59 @@ public static class PublicListingsEndpoints
                 "Query parameter 'make' is required when 'model' is provided.");
         }
 
+        if (!TryParseYearBounds(yearFrom, yearTo, out var normalizedYearFrom, out var normalizedYearTo, out var yearParseError))
+        {
+            return CreateInvalidFilterProblem(context, "Invalid listings filters.", yearParseError);
+        }
+
+        if (!TryParseOptionalEnum(fuelType, out FuelType? normalizedFuelType))
+        {
+            return CreateInvalidFilterProblem(context, "Invalid listings filters.", "Query parameter 'fuelType' is unsupported.");
+        }
+
+        if (!TryParseOptionalEnum(transmission, out TransmissionType? normalizedTransmission))
+        {
+            return CreateInvalidFilterProblem(context, "Invalid listings filters.", "Query parameter 'transmission' is unsupported.");
+        }
+
+        if (!TryParseMileageBound(mileageFrom, "mileageFrom", out var normalizedMileageFrom, out var mileageParseError) ||
+            !TryParseMileageBound(mileageTo, "mileageTo", out var normalizedMileageTo, out mileageParseError))
+        {
+            return CreateInvalidFilterProblem(context, _mileageRangeProblemTitle, mileageParseError);
+        }
+
+        if (normalizedMileageFrom is not null &&
+            normalizedMileageTo is not null &&
+            normalizedMileageFrom > normalizedMileageTo)
+        {
+            return CreateInvalidFilterProblem(
+                context,
+                _mileageRangeProblemTitle,
+                "Query parameter 'mileageFrom' must be less than or equal to 'mileageTo'.");
+        }
+
         var normalizedSort = NormalizeSort(sort);
 
-        var publishedListingsQuery = CreatePublishedListingsQuery(dbContext, normalizedMake, normalizedModel);
-        var totalCount = await publishedListingsQuery.CountAsync(cancellationToken);
+        var filteredListingsQuery = ApplyYearBounds(
+            CreatePublishedListingsQuery(
+                dbContext,
+                normalizedMake,
+                normalizedModel,
+                normalizedMileageFrom,
+                normalizedMileageTo),
+            normalizedYearFrom,
+            normalizedYearTo);
+        if (normalizedFuelType.HasValue)
+        {
+            filteredListingsQuery = filteredListingsQuery.Where(listing => listing.FuelType == normalizedFuelType.Value);
+        }
+
+        if (normalizedTransmission.HasValue)
+        {
+            filteredListingsQuery = filteredListingsQuery.Where(listing => listing.Transmission == normalizedTransmission.Value);
+        }
+
+        var totalCount = await filteredListingsQuery.CountAsync(cancellationToken);
         var totalPages = totalCount == 0
             ? 0
             : (int)Math.Ceiling(totalCount / (double)normalizedPageSize);
@@ -195,7 +253,7 @@ public static class PublicListingsEndpoints
 
         var offset = (int)(((long)normalizedPage - 1L) * normalizedPageSize);
         var pageItems = await SelectPublicListingProjection(
-                ApplySort(publishedListingsQuery, normalizedSort)
+                ApplySort(filteredListingsQuery, normalizedSort)
                     .Skip(offset)
                     .Take(normalizedPageSize))
             .ToListAsync(cancellationToken);
@@ -214,7 +272,9 @@ public static class PublicListingsEndpoints
     private static IQueryable<VehicleListing> CreatePublishedListingsQuery(
         LacunaAutoDbContext dbContext,
         string? normalizedMake,
-        string? normalizedModel)
+        string? normalizedModel,
+        int? normalizedMileageFrom = null,
+        int? normalizedMileageTo = null)
     {
         var publishedListingsQuery = dbContext.Listings
             .AsNoTracking()
@@ -228,6 +288,18 @@ public static class PublicListingsEndpoints
         if (normalizedModel is not null)
         {
             publishedListingsQuery = ApplyModelFilter(publishedListingsQuery, dbContext, normalizedModel);
+        }
+
+        if (normalizedMileageFrom is not null)
+        {
+            publishedListingsQuery = publishedListingsQuery
+                .Where(listing => listing.Mileage >= normalizedMileageFrom.Value);
+        }
+
+        if (normalizedMileageTo is not null)
+        {
+            publishedListingsQuery = publishedListingsQuery
+                .Where(listing => listing.Mileage <= normalizedMileageTo.Value);
         }
 
         return publishedListingsQuery;
@@ -259,6 +331,24 @@ public static class PublicListingsEndpoints
         }
 
         return listings.Where(listing => string.Equals(listing.Model, model, StringComparison.InvariantCultureIgnoreCase));
+    }
+
+    private static IQueryable<VehicleListing> ApplyYearBounds(
+        IQueryable<VehicleListing> listings,
+        int? yearFrom,
+        int? yearTo)
+    {
+        if (yearFrom is not null)
+        {
+            listings = listings.Where(listing => listing.Year >= yearFrom.Value);
+        }
+
+        if (yearTo is not null)
+        {
+            listings = listings.Where(listing => listing.Year <= yearTo.Value);
+        }
+
+        return listings;
     }
 
     private static IOrderedQueryable<VehicleListing> ApplySort(IQueryable<VehicleListing> listings, string? sort)
@@ -344,6 +434,98 @@ public static class PublicListingsEndpoints
         return true;
     }
 
+    private static bool TryParseYearBounds(
+        string? yearFrom,
+        string? yearTo,
+        out int? normalizedYearFrom,
+        out int? normalizedYearTo,
+        out string parseError)
+    {
+        if (!TryParseYearValue(yearFrom, "yearFrom", out normalizedYearFrom, out parseError))
+        {
+            normalizedYearTo = null;
+            return false;
+        }
+
+        if (!TryParseYearValue(yearTo, "yearTo", out normalizedYearTo, out parseError))
+        {
+            return false;
+        }
+
+        if (normalizedYearFrom > normalizedYearTo)
+        {
+            parseError = "Query parameter 'yearFrom' must be less than or equal to 'yearTo'.";
+            return false;
+        }
+
+        parseError = string.Empty;
+        return true;
+    }
+
+    private static bool TryParseYearValue(
+        string? value,
+        string parameterName,
+        out int? parsedYear,
+        out string parseError)
+    {
+        parsedYear = null;
+
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            parseError = string.Empty;
+            return true;
+        }
+
+        if (!int.TryParse(value.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var yearValue))
+        {
+            parseError = $"Query parameter '{parameterName}' must be a valid 32-bit integer.";
+            return false;
+        }
+
+        if (yearValue < _minModelYear || yearValue > _maxModelYear)
+        {
+            parseError = $"Query parameter '{parameterName}' must be between {_minModelYear} and {_maxModelYear}.";
+            return false;
+        }
+
+        parsedYear = yearValue;
+        parseError = string.Empty;
+        return true;
+    }
+
+    private static bool TryParseMileageBound(
+        string? value,
+        string parameterName,
+        out int? normalizedValue,
+        out string parseError)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            normalizedValue = null;
+            parseError = string.Empty;
+            return true;
+        }
+
+        if (!int.TryParse(value.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedValue))
+        {
+            normalizedValue = null;
+            parseError =
+                $"Query parameter '{parameterName}' must be a whole number of kilometers between 0 and {int.MaxValue}.";
+            return false;
+        }
+
+        if (parsedValue < 0)
+        {
+            normalizedValue = null;
+            parseError = $"Query parameter '{parameterName}' must be greater than or equal to 0.";
+            return false;
+        }
+
+        normalizedValue = parsedValue;
+        parseError = string.Empty;
+        return true;
+    }
+
     private static ProblemHttpResult CreateInvalidPaginationProblem(HttpContext context, string detail)
     {
         return TypedResults.Problem(
@@ -371,6 +553,26 @@ public static class PublicListingsEndpoints
     private static string? NormalizeOptionalText(string? value)
     {
         return string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+    }
+
+    private static bool TryParseOptionalEnum<TEnum>(string? value, out TEnum? parsedValue)
+        where TEnum : struct, Enum
+    {
+        parsedValue = null;
+        var normalizedValue = NormalizeOptionalText(value);
+        if (normalizedValue is null)
+        {
+            return true;
+        }
+
+        if (!Enum.GetNames<TEnum>().Contains(normalizedValue, StringComparer.OrdinalIgnoreCase) ||
+            !Enum.TryParse<TEnum>(normalizedValue, ignoreCase: true, out var enumValue))
+        {
+            return false;
+        }
+
+        parsedValue = enumValue;
+        return true;
     }
 
     private static string EscapeLikePattern(string value)

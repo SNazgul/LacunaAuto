@@ -1,5 +1,7 @@
 @page "/listings"
 @using LacunaAuto.UI.Shared.Components
+@using LacunaAuto.UI.Shared.Filters
+@using System.Globalization
 @using Microsoft.AspNetCore.Components.Web
 @implements IDisposable
 @inject ListingsClient BrowsingApi
@@ -147,6 +149,76 @@
                     </div>
                 </div>
             }
+            <div class="year-filter" role="group" aria-labelledby="listings-year-range-label">
+                <span class="year-range-label" id="listings-year-range-label">@Localizer["ModelYears"]</span>
+                <div class="year-range-controls">
+                    <div class="year-bound">
+                        <label class="year-bound-label" for="listings-year-from">@Localizer["YearFromLabel"]</label>
+                        <input id="listings-year-from"
+                               class="year-bound-input"
+                               type="text"
+                               inputmode="numeric"
+                               autocomplete="off"
+                               aria-invalid="@ToAriaBoolean(_isYearFromInvalid)"
+                               aria-describedby="@YearRangeDescribedById()"
+                               value="@_yearFromInput"
+                               @oninput="OnYearFromInput"
+                               @onblur="OnYearRangeBlurAsync"
+                               @onkeydown="OnYearRangeKeyDownAsync"
+                               disabled="@_isLoading" />
+                    </div>
+                    <span class="year-range-separator" aria-hidden="true">–</span>
+                    <div class="year-bound">
+                        <label class="year-bound-label" for="listings-year-to">@Localizer["YearToLabel"]</label>
+                        <input id="listings-year-to"
+                               class="year-bound-input"
+                               type="text"
+                               inputmode="numeric"
+                               autocomplete="off"
+                               aria-invalid="@ToAriaBoolean(_isYearToInvalid)"
+                               aria-describedby="@YearRangeDescribedById()"
+                               value="@_yearToInput"
+                               @oninput="OnYearToInput"
+                               @onblur="OnYearRangeBlurAsync"
+                               @onkeydown="OnYearRangeKeyDownAsync"
+                               disabled="@_isLoading" />
+                    </div>
+                </div>
+                @if (_yearRangeError != YearRangeValidationError.None)
+                {
+                    <div id="listings-year-range-error" class="year-range-error" role="alert">
+                        @YearRangeErrorText()
+                    </div>
+                }
+            </div>
+            <div class="fuel-filter">
+                <label class="visually-hidden" for="listings-fuel-filter">@Localizer["Fuel"]</label>
+                <select id="listings-fuel-filter"
+                        class="sort-filter-select"
+                        value="@_selectedFuelType"
+                        @onchange="OnFuelSelectionChanged"
+                        disabled="@_isLoading">
+                    <option value="">@Localizer["AllFuelTypes"]</option>
+                    @foreach (var fuelType in Enum.GetValues<FuelType>())
+                    {
+                        <option value="@fuelType">@Localizer[$"FuelType_{fuelType}"]</option>
+                    }
+                </select>
+            </div>
+            <div class="transmission-filter">
+                <label class="visually-hidden" for="listings-transmission-filter">@Localizer["Transmission"]</label>
+                <select id="listings-transmission-filter"
+                        class="sort-filter-select"
+                        value="@_selectedTransmission"
+                        @onchange="OnTransmissionSelectionChanged"
+                        disabled="@_isLoading">
+                    <option value="">@Localizer["AllTransmissions"]</option>
+                    @foreach (var transmission in Enum.GetValues<TransmissionType>())
+                    {
+                        <option value="@transmission">@Localizer[$"TransmissionType_{transmission}"]</option>
+                    }
+                </select>
+            </div>
             @if (_hasMakeOptionsError)
             {
                 <div class="make-options-error" role="alert">
@@ -167,6 +239,45 @@
             }
         </div>
     </header>
+
+    <div class="mileage-filter" role="group" aria-labelledby="listings-mileage-heading">
+        <span class="mileage-filter-heading" id="listings-mileage-heading">@Localizer["MileageRange"]</span>
+        <div class="mileage-filter-fields">
+            <label class="visually-hidden" for="listings-mileage-from">@Localizer["MileageFrom"]</label>
+            <input id="listings-mileage-from"
+                   class="mileage-filter-input"
+                   type="text"
+                   inputmode="numeric"
+                   autocomplete="off"
+                   placeholder="@Localizer["MileageFromPlaceholder"]"
+                   aria-describedby="@MileageErrorDescriptionId()"
+                   aria-invalid="@ToAriaBoolean(_mileageRangeError is not null)"
+                   value="@_mileageFromDraft"
+                   @oninput="OnMileageFromInput"
+                   @onblur="OnMileageBoundBlurAsync"
+                   @onkeydown="OnMileageBoundKeyDownAsync" />
+
+            <span class="mileage-filter-separator" aria-hidden="true">–</span>
+
+            <label class="visually-hidden" for="listings-mileage-to">@Localizer["MileageTo"]</label>
+            <input id="listings-mileage-to"
+                   class="mileage-filter-input"
+                   type="text"
+                   inputmode="numeric"
+                   autocomplete="off"
+                   placeholder="@Localizer["MileageToPlaceholder"]"
+                   aria-describedby="@MileageErrorDescriptionId()"
+                   aria-invalid="@ToAriaBoolean(_mileageRangeError is not null)"
+                   value="@_mileageToDraft"
+                   @oninput="OnMileageToInput"
+                   @onblur="OnMileageBoundBlurAsync"
+                   @onkeydown="OnMileageBoundKeyDownAsync" />
+        </div>
+        @if (_mileageRangeError is not null)
+        {
+            <p id="listings-mileage-error" class="mileage-filter-error" role="alert">@_mileageRangeError</p>
+        }
+    </div>
 
     <div class="listings-content" role="region" aria-labelledby="listings-results-heading">
         <h2 id="listings-results-heading" class="visually-hidden" tabindex="-1" @ref="_resultsHeading">@Localizer["Results"]</h2>
@@ -232,8 +343,22 @@
     private string _selectedMake = string.Empty;
     private string _selectedModel = string.Empty;
     private string _selectedSort = string.Empty;
+    private string _selectedFuelType = string.Empty;
+    private string _selectedTransmission = string.Empty;
     private string _makeQuery = string.Empty;
     private string _modelQuery = string.Empty;
+    private string _yearFromInput = string.Empty;
+    private string _yearToInput = string.Empty;
+    private int? _appliedYearFrom;
+    private int? _appliedYearTo;
+    private YearRangeValidationError _yearRangeError = YearRangeValidationError.None;
+    private bool _isYearFromInvalid;
+    private bool _isYearToInvalid;
+    private string _mileageFromDraft = string.Empty;
+    private string _mileageToDraft = string.Empty;
+    private int? _mileageFrom;
+    private int? _mileageTo;
+    private string? _mileageRangeError;
     private bool _isMakeOptionsOpen;
     private bool _isModelOptionsOpen;
     private int _highlightedMakeOptionIndex = -1;
@@ -302,8 +427,14 @@
                 selectedMake,
                 selectedModel,
                 selectedSort,
+                _appliedYearFrom,
+                _appliedYearTo,
+                _selectedFuelType,
+                _selectedTransmission,
                 _currentPage,
                 _pageSize,
+                _mileageFrom,
+                _mileageTo,
                 request.Token);
 
             if (!IsCurrentRequest(requestVersion, request))
@@ -646,9 +777,212 @@
         }
     }
 
+    private void OnMileageFromInput(ChangeEventArgs args)
+    {
+        _mileageFromDraft = args.Value?.ToString() ?? string.Empty;
+        UpdateMileageRangeValidationError();
+    }
+
+    private void OnMileageToInput(ChangeEventArgs args)
+    {
+        _mileageToDraft = args.Value?.ToString() ?? string.Empty;
+        UpdateMileageRangeValidationError();
+    }
+
+    private Task OnMileageBoundBlurAsync(FocusEventArgs args)
+    {
+        return CommitMileageRangeAsync();
+    }
+
+    private async Task OnMileageBoundKeyDownAsync(KeyboardEventArgs args)
+    {
+        if (args.Key == "Enter")
+        {
+            await CommitMileageRangeAsync();
+            return;
+        }
+
+        if (args.Key == "Escape")
+        {
+            RestoreMileageDraftsToApplied();
+            UpdateMileageRangeValidationError();
+        }
+    }
+
+    // Applied on blur/Enter only. Invalid input never triggers a listings request and
+    // never replaces the last valid results; a repeated commit of the same valid bounds
+    // (for example Enter followed by blur) does not fetch twice.
+    private async Task CommitMileageRangeAsync()
+    {
+        if (!TryParseMileageRangeDraft(out var mileageFrom, out var mileageTo, out var validationError))
+        {
+            _mileageRangeError = validationError;
+            return;
+        }
+
+        _mileageRangeError = null;
+        _mileageFromDraft = mileageFrom?.ToString(CultureInfo.InvariantCulture) ?? string.Empty;
+        _mileageToDraft = mileageTo?.ToString(CultureInfo.InvariantCulture) ?? string.Empty;
+
+        if (mileageFrom == _mileageFrom && mileageTo == _mileageTo)
+        {
+            return;
+        }
+
+        _mileageFrom = mileageFrom;
+        _mileageTo = mileageTo;
+        _currentPage = _defaultPage;
+        await LoadAsync();
+    }
+
+    private void UpdateMileageRangeValidationError()
+    {
+        _ = TryParseMileageRangeDraft(out _, out _, out var validationError);
+        _mileageRangeError = validationError;
+    }
+
+    private bool TryParseMileageRangeDraft(out int? mileageFrom, out int? mileageTo, out string? validationError)
+    {
+        mileageFrom = null;
+        mileageTo = null;
+        validationError = null;
+
+        if (!TryParseMileageBoundDraft(_mileageFromDraft, out var parsedFrom) ||
+            !TryParseMileageBoundDraft(_mileageToDraft, out var parsedTo))
+        {
+            validationError = Localizer["InvalidMileageRange"].Value;
+            return false;
+        }
+
+        if (parsedFrom is not null && parsedTo is not null && parsedFrom > parsedTo)
+        {
+            validationError = Localizer["InvertedMileageRange"].Value;
+            return false;
+        }
+
+        mileageFrom = parsedFrom;
+        mileageTo = parsedTo;
+        return true;
+    }
+
+    private static bool TryParseMileageBoundDraft(string? draft, out int? mileage)
+    {
+        mileage = null;
+        if (string.IsNullOrWhiteSpace(draft))
+        {
+            return true;
+        }
+
+        if (!int.TryParse(draft.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedMileage))
+        {
+            return false;
+        }
+
+        if (parsedMileage < 0)
+        {
+            return false;
+        }
+
+        mileage = parsedMileage;
+        return true;
+    }
+
+    private void RestoreMileageDraftsToApplied()
+    {
+        _mileageFromDraft = _mileageFrom?.ToString(CultureInfo.InvariantCulture) ?? string.Empty;
+        _mileageToDraft = _mileageTo?.ToString(CultureInfo.InvariantCulture) ?? string.Empty;
+    }
+
     private async Task OnSortSelectionChanged(ChangeEventArgs args)
     {
         _selectedSort = args.Value?.ToString() ?? string.Empty;
+        _currentPage = _defaultPage;
+        await LoadAsync();
+    }
+
+    private void OnYearFromInput(ChangeEventArgs args)
+    {
+        _yearFromInput = args.Value?.ToString() ?? string.Empty;
+        ValidateYearRange();
+    }
+
+    private void OnYearToInput(ChangeEventArgs args)
+    {
+        _yearToInput = args.Value?.ToString() ?? string.Empty;
+        ValidateYearRange();
+    }
+
+    private async Task OnYearRangeBlurAsync(FocusEventArgs args)
+    {
+        await ApplyYearRangeAsync();
+    }
+
+    private async Task OnYearRangeKeyDownAsync(KeyboardEventArgs args)
+    {
+        if (args.Key != "Enter")
+        {
+            return;
+        }
+
+        await ApplyYearRangeAsync();
+    }
+
+    // Invalid year input is rejected locally: no listings request is issued and the last valid
+    // applied bounds (with their results, make/model/sort, and page) stay in place until the
+    // input is corrected. Typed text is never clamped or cleared.
+    private async Task ApplyYearRangeAsync()
+    {
+        var result = ValidateYearRange();
+        if (!result.IsValid)
+        {
+            return;
+        }
+
+        if (result.YearFrom == _appliedYearFrom && result.YearTo == _appliedYearTo)
+        {
+            return;
+        }
+
+        _appliedYearFrom = result.YearFrom;
+        _appliedYearTo = result.YearTo;
+        _currentPage = _defaultPage;
+        await LoadAsync();
+    }
+
+    private YearRangeParseResult ValidateYearRange()
+    {
+        var result = YearRangeFilter.Parse(_yearFromInput, _yearToInput);
+        _yearRangeError = result.Error;
+        _isYearFromInvalid = result.IsFromInvalid;
+        _isYearToInvalid = result.IsToInvalid;
+        return result;
+    }
+
+    private string? YearRangeDescribedById()
+    {
+        return _yearRangeError == YearRangeValidationError.None ? null : "listings-year-range-error";
+    }
+
+    private string YearRangeErrorText()
+    {
+        return _yearRangeError switch
+        {
+            YearRangeValidationError.InvalidFormat => Localizer["YearRangeInvalidFormat"],
+            YearRangeValidationError.InvertedRange => Localizer["YearRangeInverted"],
+            _ => string.Empty,
+        };
+    }
+
+    private async Task OnFuelSelectionChanged(ChangeEventArgs args)
+    {
+        _selectedFuelType = args.Value?.ToString() ?? string.Empty;
+        _currentPage = _defaultPage;
+        await LoadAsync();
+    }
+
+    private async Task OnTransmissionSelectionChanged(ChangeEventArgs args)
+    {
+        _selectedTransmission = args.Value?.ToString() ?? string.Empty;
         _currentPage = _defaultPage;
         await LoadAsync();
     }
@@ -751,6 +1085,11 @@
     private string ToAriaBoolean(bool value)
     {
         return value ? "true" : "false";
+    }
+
+    private string? MileageErrorDescriptionId()
+    {
+        return _mileageRangeError is null ? null : "listings-mileage-error";
     }
 
     private bool HasSelectedMake()

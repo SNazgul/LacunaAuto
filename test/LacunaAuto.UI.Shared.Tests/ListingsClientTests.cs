@@ -145,7 +145,7 @@ public sealed class ListingsClientTests
         });
         var service = new ListingsClient(http);
 
-        var page = await service.GetListingsPageAsync("Auto%_ Group", "Model%_ 3", "year-desc", 2, 8, TestContext.Current.CancellationToken);
+        var page = await service.GetListingsPageAsync("Auto%_ Group", "Model%_ 3", "year-desc", null, null, null, null, 2, 8, null, null, TestContext.Current.CancellationToken);
         Assert.Equal(2, page.Page);
         Assert.Equal(8, page.PageSize);
         Assert.Equal(9, page.TotalCount);
@@ -172,8 +172,153 @@ public sealed class ListingsClientTests
         });
         var service = new ListingsClient(http);
 
-        var page = await service.GetListingsPageAsync("Auto%_ Group", "   ", "year-desc", 2, 8, TestContext.Current.CancellationToken);
+        var page = await service.GetListingsPageAsync("Auto%_ Group", "   ", "year-desc", null, null, null, null, 2, 8, null, null, TestContext.Current.CancellationToken);
         Assert.Equal(8, Assert.Single(page.Items).Id);
+    }
+
+    [Fact]
+    public async Task GetListingsPage_ShouldComposeYearBoundsWithMakeModelAndSort()
+    {
+        using var http = CreateHttpClient(request =>
+        {
+            Assert.Equal("/api/listings/page", request.RequestUri!.AbsolutePath);
+            Assert.Equal("?make=Auto%25_%20Group&model=Model%25_%203&yearFrom=2022&yearTo=2024&sort=year-desc&page=2&pageSize=8", request.RequestUri.Query);
+            return JsonResponse($$"""
+                {
+                  "items": [{{_cardJson}}],
+                  "page": 2,
+                  "pageSize": 8,
+                  "totalCount": 3,
+                  "totalPages": 2
+                }
+                """);
+        });
+        var service = new ListingsClient(http);
+
+        var page = await service.GetListingsPageAsync("Auto%_ Group", "Model%_ 3", "year-desc", 2022, 2024, null, null, 2, 8, null, null, TestContext.Current.CancellationToken);
+        Assert.Equal(3, page.TotalCount);
+        Assert.Equal(8, Assert.Single(page.Items).Id);
+    }
+
+    [Theory]
+    [InlineData(2022, null, "?yearFrom=2022&page=1&pageSize=8")]
+    [InlineData(null, 2024, "?yearTo=2024&page=1&pageSize=8")]
+    [InlineData(1886, 1886, "?yearFrom=1886&yearTo=1886&page=1&pageSize=8")]
+    [InlineData(9999, 9999, "?yearFrom=9999&yearTo=9999&page=1&pageSize=8")]
+    [InlineData(null, null, "?page=1&pageSize=8")]
+    public async Task GetListingsPage_ShouldOmitUnsetYearBounds(
+        int? yearFrom,
+        int? yearTo,
+        string expectedQuery)
+    {
+        using var http = CreateHttpClient(request =>
+        {
+            Assert.Equal("/api/listings/page", request.RequestUri!.AbsolutePath);
+            Assert.Equal(expectedQuery, request.RequestUri.Query);
+            return JsonResponse("""
+                {
+                  "items": [],
+                  "page": 1,
+                  "pageSize": 8,
+                  "totalCount": 0,
+                  "totalPages": 0
+                }
+                """);
+        });
+        var service = new ListingsClient(http);
+
+        var page = await service.GetListingsPageAsync(null, null, null, yearFrom, yearTo, null, null, 1, 8, null, null, TestContext.Current.CancellationToken);
+        Assert.Empty(page.Items);
+    }
+
+    [Fact]
+    public async Task GetListingsPage_ShouldKeepYearBoundsOnEveryRequestedPage()
+    {
+        var queries = new List<string>();
+        using var http = CreateHttpClient(request =>
+        {
+            queries.Add(request.RequestUri!.Query);
+            return JsonResponse($$"""
+                {
+                  "items": [{{_cardJson}}],
+                  "page": {{queries.Count}},
+                  "pageSize": 1,
+                  "totalCount": 2,
+                  "totalPages": 2
+                }
+                """);
+        });
+        var service = new ListingsClient(http);
+
+        for (var pageNumber = 1; pageNumber <= 2; pageNumber++)
+        {
+            var page = await service.GetListingsPageAsync(null, null, "year-asc", 2022, 2024, null, null, pageNumber, 1, null, null, TestContext.Current.CancellationToken);
+            Assert.Equal(8, Assert.Single(page.Items).Id);
+        }
+
+        Assert.Equal(2, queries.Count);
+        Assert.All(queries, query => Assert.Contains("yearFrom=2022&yearTo=2024", query));
+        Assert.Contains("page=1&pageSize=1", queries[0]);
+        Assert.Contains("page=2&pageSize=1", queries[1]);
+    }
+
+    [Fact]
+    public async Task GetListings_ShouldNotSendYearBoundsOnHomeRoute()
+    {
+        using var http = CreateHttpClient(request =>
+        {
+            Assert.Equal("/api/listings", request.RequestUri!.AbsolutePath);
+            Assert.Equal(string.Empty, request.RequestUri.Query);
+            return JsonResponse($"[{_cardJson}]");
+        });
+        var service = new ListingsClient(http);
+
+        var listing = Assert.Single(await service.GetListingsAsync(TestContext.Current.CancellationToken));
+        Assert.Equal(8, listing.Id);
+    }
+
+    [Fact]
+    public async Task GetListingsPage_ShouldForwardFuelAndTransmissionWithExistingFilters()
+    {
+        using var http = CreateHttpClient(request =>
+        {
+            Assert.Equal("/api/listings/page", request.RequestUri!.AbsolutePath);
+            Assert.Equal("?make=Tesla&model=Model%203&sort=year-desc&fuelType=Electric&transmission=Automatic&page=2&pageSize=8", request.RequestUri.Query);
+            return JsonResponse("""{"items":[],"page":2,"pageSize":8,"totalCount":0,"totalPages":0}""");
+        });
+
+        var page = await new ListingsClient(http).GetListingsPageAsync(
+            "Tesla", "Model 3", "year-desc", null, null, " Electric ", "Automatic", 2, 8, null, null, TestContext.Current.CancellationToken);
+        Assert.Empty(page.Items);
+    }
+
+    [Fact]
+    public async Task GetListingsPage_ShouldForwardEveryFilterInOneRequest()
+    {
+        using var http = CreateHttpClient(request =>
+        {
+            Assert.Equal("/api/listings/page", request.RequestUri!.AbsolutePath);
+            Assert.Equal("?make=Tesla&model=Model%203&yearFrom=2022&yearTo=2023&sort=year-desc&fuelType=Electric&transmission=Automatic&page=2&pageSize=1&mileageFrom=10000&mileageTo=15000", request.RequestUri.Query);
+            return JsonResponse("""{"items":[],"page":2,"pageSize":1,"totalCount":2,"totalPages":2}""");
+        });
+
+        var page = await new ListingsClient(http).GetListingsPageAsync(
+            "Tesla", "Model 3", "year-desc", 2022, 2023, "Electric", "Automatic", 2, 1, 10000, 15000,
+            TestContext.Current.CancellationToken);
+        Assert.Equal(2, page.TotalCount);
+    }
+
+    [Fact]
+    public async Task GetListingsPage_ShouldSurfaceBadRequestFromProxy()
+    {
+        using var http = CreateHttpClient(_ => new HttpResponseMessage(HttpStatusCode.BadRequest)
+        {
+            Content = new StringContent("""{"title":"Invalid listings filters.","traceId":"trace"}""", Encoding.UTF8, "application/problem+json")
+        });
+
+        var exception = await Assert.ThrowsAsync<HttpRequestException>(() =>
+            new ListingsClient(http).GetListingsPageAsync(null, null, null, null, null, "Unknown", null, 1, 8, null, null, TestContext.Current.CancellationToken));
+        Assert.Equal(HttpStatusCode.BadRequest, exception.StatusCode);
     }
 
     [Fact]
@@ -227,7 +372,7 @@ public sealed class ListingsClientTests
         var service = new ListingsClient(http);
 
         await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
-            service.GetListingsPageAsync(null, null, null, page, pageSize, TestContext.Current.CancellationToken));
+            service.GetListingsPageAsync(null, null, null, null, null, null, null, page, pageSize, null, null, TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -235,7 +380,77 @@ public sealed class ListingsClientTests
     {
         using var http = CreateHttpClient(_ => JsonResponse("null"));
         await Assert.ThrowsAsync<JsonException>(() =>
-            new ListingsClient(http).GetListingsPageAsync(null, null, null, 1, 8, TestContext.Current.CancellationToken));
+            new ListingsClient(http).GetListingsPageAsync(null, null, null, null, null, null, null, 1, 8,
+                mileageFrom: null, mileageTo: null, TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task GetListingsPage_ShouldAppendMileageBoundsQueries()
+    {
+        using var http = CreateHttpClient(request =>
+        {
+            Assert.Equal("/api/listings/page", request.RequestUri!.AbsolutePath);
+            Assert.Equal("?make=Tesla&sort=year-desc&page=2&pageSize=8&mileageFrom=0&mileageTo=2147483647", request.RequestUri.Query);
+            return JsonResponse($$"""
+                {
+                  "items": [{{_cardJson}}],
+                  "page": 2,
+                  "pageSize": 8,
+                  "totalCount": 3,
+                  "totalPages": 2
+                }
+                """);
+        });
+        var service = new ListingsClient(http);
+
+        var page = await service.GetListingsPageAsync("Tesla", null, "year-desc", null, null, null, null, 2, 8, 0, 2147483647,
+            TestContext.Current.CancellationToken);
+        Assert.Equal(3, page.TotalCount);
+    }
+
+    [Fact]
+    public async Task GetListingsPage_ShouldAppendOnlyTheProvidedMileageBound()
+    {
+        using var http = CreateHttpClient(request =>
+        {
+            Assert.Equal("/api/listings/page", request.RequestUri!.AbsolutePath);
+            Assert.Equal("?page=1&pageSize=8&mileageFrom=1200", request.RequestUri.Query);
+            return JsonResponse($$"""
+                {
+                  "items": [{{_cardJson}}],
+                  "page": 1,
+                  "pageSize": 8,
+                  "totalCount": 1,
+                  "totalPages": 1
+                }
+                """);
+        });
+        var service = new ListingsClient(http);
+
+        var page = await service.GetListingsPageAsync(null, null, null, null, null, null, null, 1, 8, 1200, null,
+            TestContext.Current.CancellationToken);
+        Assert.Equal(1, page.TotalCount);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task GetListingsPage_ShouldRejectNegativeMileageBounds(bool useFromBound)
+    {
+        var requests = 0;
+        using var http = CreateHttpClient(_ =>
+        {
+            requests++;
+            return JsonResponse("{}");
+        });
+        var service = new ListingsClient(http);
+
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+            service.GetListingsPageAsync(null, null, null, null, null, null, null, 1, 8,
+                mileageFrom: useFromBound ? -1 : null,
+                mileageTo: useFromBound ? null : -1,
+                TestContext.Current.CancellationToken));
+        Assert.Equal(0, requests);
     }
 
     [Fact]
