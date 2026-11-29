@@ -284,12 +284,230 @@ test("Web forwards the live API contract and keeps missing details as JSON 404",
   expect(pagedMakeAndModelPayload.items.every((card: { make: string }) => card.make.toLowerCase() === "tesla")).toBe(true);
   expect(pagedMakeAndModelPayload.items.every((card: { model: string }) => card.model.toLowerCase() === selectedModel.toLowerCase())).toBe(true);
 
+  const electricAutomatic = await request.get(absoluteUrl(
+    "/api/listings/page?fuelType=eLeCtRiC&transmission=aUtOmAtIc&sort=year-desc&page=1&pageSize=2"));
+  expect(electricAutomatic.status()).toBe(200);
+  const electricAutomaticPayload = await electricAutomatic.json();
+  const matchingCards = cards.filter((card: { fuelType: string | null; transmission: string | null }) =>
+    card.fuelType === "Electric" && card.transmission === "Automatic");
+  expect(electricAutomaticPayload.totalCount).toBe(matchingCards.length);
+  expect(electricAutomaticPayload.totalPages).toBe(Math.ceil(matchingCards.length / 2));
+  expect(electricAutomaticPayload.items.length).toBeLessThanOrEqual(2);
+  expect(electricAutomaticPayload.items.every((card: { fuelType: string; transmission: string }) =>
+    card.fuelType === "Electric" && card.transmission === "Automatic")).toBe(true);
+  expect(isOrderedByYear(electricAutomaticPayload.items, "desc")).toBe(true);
+
+  const selectedFuel = pagedMakeAndModelPayload.items[0].fuelType as string;
+  const selectedTransmission = pagedMakeAndModelPayload.items[0].transmission as string;
+  const combinedFacets = await request.get(absoluteUrl(
+    `/api/listings/page?make=tesla&model=${encodedSelectedModel}&sort=year-desc&fuelType=${selectedFuel.toLowerCase()}&transmission=${selectedTransmission.toLowerCase()}&page=1&pageSize=2`));
+  expect(combinedFacets.status()).toBe(200);
+  const combinedPayload = await combinedFacets.json();
+  const expectedCombinedCount = cards.filter((card: { make: string; model: string; fuelType: string | null; transmission: string | null }) =>
+    card.make.toLowerCase() === "tesla" && card.model.toLowerCase() === selectedModel.toLowerCase() &&
+    card.fuelType === selectedFuel && card.transmission === selectedTransmission).length;
+  expect(combinedPayload.totalCount).toBe(expectedCombinedCount);
+  expect(combinedPayload.items.every((card: { fuelType: string; transmission: string }) =>
+    card.fuelType === selectedFuel && card.transmission === selectedTransmission)).toBe(true);
+
+  const target = cards.find((card: { fuelType: string | null; transmission: string | null }) =>
+    card.fuelType !== null && card.transmission !== null) as {
+      id: number; make: string; model: string; year: number; mileage: number;
+      fuelType: string; transmission: string;
+    } | undefined;
+  expect(target).toBeDefined();
+  if (!target) throw new Error("The Development seed has no complete listing to filter");
+
+  const allFilters = new URLSearchParams({
+    make: target.make, model: target.model,
+    yearFrom: String(target.year), yearTo: String(target.year),
+    mileageFrom: String(target.mileage), mileageTo: String(target.mileage),
+    fuelType: target.fuelType.toLowerCase(), transmission: target.transmission.toLowerCase(),
+    sort: "year-desc", page: "1", pageSize: "1",
+  });
+  const expectedAllFilters = cards.filter((card: typeof target) =>
+    card.make.toLowerCase() === target.make.toLowerCase() &&
+    card.model.toLowerCase() === target.model.toLowerCase() &&
+    card.year === target.year && card.mileage === target.mileage &&
+    card.fuelType === target.fuelType && card.transmission === target.transmission);
+  const fullyFiltered = await request.get(absoluteUrl(`/api/listings/page?${allFilters}`));
+  expect(fullyFiltered.status()).toBe(200);
+  const fullyFilteredPayload = await fullyFiltered.json();
+  expect(fullyFilteredPayload.totalCount).toBe(expectedAllFilters.length);
+  expect(fullyFilteredPayload.totalPages).toBe(expectedAllFilters.length);
+  expect(fullyFilteredPayload.items.map((card: { id: number }) => card.id))
+    .toEqual(expectedAllFilters.slice(0, 1).map((card: typeof target) => card.id));
+
+  allFilters.set("fuelType", "unsupported");
+  const invalidCombination = await request.get(absoluteUrl(`/api/listings/page?${allFilters}`));
+  expect(invalidCombination.status()).toBe(400);
+  expect(invalidCombination.headers()["content-type"]).toContain("application/problem+json");
+  const invalidProblem = await invalidCombination.json();
+  expect(invalidProblem.title).toBe("Invalid listings filters.");
+  expect(invalidProblem.traceId).toBeTruthy();
+
+  const blankEnums = await request.get(absoluteUrl("/api/listings/page?fuelType=%20&transmission=&page=1&pageSize=8"));
+  expect(blankEnums.status()).toBe(200);
+  expect((await blankEnums.json()).totalCount).toBe(cards.length);
+
+  for (const invalid of ["fuelType=Gas", "transmission=CVT"]) {
+    const invalidResponse = await request.get(absoluteUrl(`/api/listings/page?${invalid}`));
+    expect(invalidResponse.status()).toBe(400);
+    expect(invalidResponse.headers()["content-type"]).toContain("application/problem+json");
+    const problem = await invalidResponse.json();
+    expect(problem.title).toBe("Invalid listings filters.");
+    expect(typeof problem.traceId).toBe("string");
+    expect(problem.traceId.length).toBeGreaterThan(0);
+  }
+
   const modelWithoutMake = await request.get(absoluteUrl("/api/listings/page?model=Model%203&page=1&pageSize=8"));
   expect(modelWithoutMake.status()).toBe(400);
   expect(modelWithoutMake.headers()["content-type"]).toContain("application/problem+json");
   const modelWithoutMakeProblem = await modelWithoutMake.json();
   expect(typeof modelWithoutMakeProblem.traceId).toBe("string");
   expect(modelWithoutMakeProblem.traceId.length).toBeGreaterThan(0);
+
+  // Year bounds are inclusive, applied before counting and paging, and keep the
+  // default ID ordering when no sort is requested.
+  const withinYearBounds = cards.filter((card: { year: number }) => card.year >= 2022 && card.year <= 2023);
+  const withinYearBoundsIds = withinYearBounds.map((card: { id: number }) => card.id);
+  const yearBounds = await request.get(absoluteUrl("/api/listings/page?yearFrom=2022&yearTo=2023&page=1&pageSize=24"));
+  expect(yearBounds.status()).toBe(200);
+  const yearBoundsPayload = await yearBounds.json();
+  expect(yearBoundsPayload.page).toBe(1);
+  expect(yearBoundsPayload.pageSize).toBe(24);
+  expect(yearBoundsPayload.totalCount).toBe(withinYearBounds.length);
+  expect(yearBoundsPayload.totalCount).toBeLessThan(cards.length);
+  expect(yearBoundsPayload.totalPages).toBe(Math.ceil(withinYearBounds.length / 24));
+  expect(yearBoundsPayload.items.map((card: { id: number }) => card.id)).toEqual(withinYearBoundsIds);
+  expect(yearBoundsPayload.items.every((card: { year: number }) => card.year >= 2022 && card.year <= 2023)).toBe(true);
+
+  const yearBoundsPageTwo = await request.get(absoluteUrl("/api/listings/page?yearFrom=2022&yearTo=2023&page=2&pageSize=2"));
+  expect(yearBoundsPageTwo.status()).toBe(200);
+  const yearBoundsPageTwoPayload = await yearBoundsPageTwo.json();
+  expect(yearBoundsPageTwoPayload.totalCount).toBe(withinYearBounds.length);
+  expect(yearBoundsPageTwoPayload.totalPages).toBe(Math.ceil(withinYearBounds.length / 2));
+  expect(yearBoundsPageTwoPayload.items.map((card: { id: number }) => card.id)).toEqual(withinYearBoundsIds.slice(2, 4));
+
+  const withinBoundsAndTesla = cards
+    .filter((card: { year: number; make: string }) => card.year >= 2021 && card.year <= 2023 && card.make.toLowerCase() === "tesla")
+    .sort((left: { year: number; id: number }, right: { year: number; id: number }) =>
+      right.year - left.year || left.id - right.id);
+  const yearBoundsWithMakeAndSort = await request.get(absoluteUrl("/api/listings/page?make=tesla&yearFrom=2021&yearTo=2023&sort=year-desc&page=1&pageSize=24"));
+  expect(yearBoundsWithMakeAndSort.status()).toBe(200);
+  const yearBoundsWithMakeAndSortPayload = await yearBoundsWithMakeAndSort.json();
+  expect(yearBoundsWithMakeAndSortPayload.totalCount).toBe(withinBoundsAndTesla.length);
+  expect(yearBoundsWithMakeAndSortPayload.items.map((card: { id: number }) => card.id)).toEqual(
+    withinBoundsAndTesla.map((card: { id: number }) => card.id)
+  );
+  expect(yearBoundsWithMakeAndSortPayload.items.every((card: { make: string }) => card.make.toLowerCase() === "tesla")).toBe(true);
+  expect(yearBoundsWithMakeAndSortPayload.items.every((card: { year: number }) => card.year >= 2021 && card.year <= 2023)).toBe(true);
+
+  const whitespaceYearBounds = await request.get(absoluteUrl("/api/listings/page?yearFrom=%20%20&yearTo=&page=1&pageSize=8"));
+  expect(whitespaceYearBounds.status()).toBe(200);
+  const whitespaceYearBoundsPayload = await whitespaceYearBounds.json();
+  expect(whitespaceYearBoundsPayload.totalCount).toBe(cards.length);
+  expect(whitespaceYearBoundsPayload.items.map((card: { id: number }) => card.id)).toEqual(expectedOrderedIds.slice(0, 8));
+
+  const yearBoundsBeyondAllYears = await request.get(absoluteUrl("/api/listings/page?yearFrom=2030&yearTo=2031&page=1&pageSize=8"));
+  expect(yearBoundsBeyondAllYears.status()).toBe(200);
+  const yearBoundsBeyondAllYearsPayload = await yearBoundsBeyondAllYears.json();
+  expect(yearBoundsBeyondAllYearsPayload.totalCount).toBe(0);
+  expect(yearBoundsBeyondAllYearsPayload.totalPages).toBe(0);
+  expect(yearBoundsBeyondAllYearsPayload.items).toEqual([]);
+
+  for (const invalidYearRoute of [
+    "/api/listings/page?yearFrom=abc&page=1&pageSize=8",
+    "/api/listings/page?yearFrom=1885&page=1&pageSize=8",
+    "/api/listings/page?yearTo=10000&page=1&pageSize=8",
+    "/api/listings/page?yearFrom=2024&yearTo=2023&page=1&pageSize=8",
+  ]) {
+    const invalidYearBounds = await request.get(absoluteUrl(invalidYearRoute));
+    expect(invalidYearBounds.status()).toBe(400);
+    expect(invalidYearBounds.headers()["content-type"]).toContain("application/problem+json");
+    const invalidYearBoundsProblem = await invalidYearBounds.json();
+    expect(invalidYearBoundsProblem.title).toBe("Invalid listings filters.");
+    expect(typeof invalidYearBoundsProblem.traceId).toBe("string");
+    expect(invalidYearBoundsProblem.traceId.length).toBeGreaterThan(0);
+  }
+
+  const homeIgnoresYearBounds = await request.get(absoluteUrl("/api/listings?yearFrom=2030&yearTo=2031"));
+  expect(homeIgnoresYearBounds.status()).toBe(200);
+  expect((await homeIgnoresYearBounds.json()).map((card: { id: number }) => card.id)).toEqual(expectedOrderedIds);
+
+  const cardsInMileageRange = cards.filter(
+    (card: { mileage: number }) => card.mileage >= 5000 && card.mileage <= 18000,
+  );
+  const pagedMileageRange = await request.get(
+    absoluteUrl("/api/listings/page?mileageFrom=5000&mileageTo=18000&page=1&pageSize=24"),
+  );
+  expect(pagedMileageRange.status()).toBe(200);
+  const pagedMileageRangePayload = await pagedMileageRange.json();
+  expect(pagedMileageRangePayload.totalCount).toBe(cardsInMileageRange.length);
+  expect(pagedMileageRangePayload.totalCount).toBeLessThan(cards.length);
+  expect(pagedMileageRangePayload.items.map((card: { id: number }) => card.id))
+    .toEqual(cardsInMileageRange.map((card: { id: number }) => card.id));
+  expect(pagedMileageRangePayload.items.every(
+    (card: { mileage: number }) => card.mileage >= 5000 && card.mileage <= 18000,
+  )).toBe(true);
+
+  const pagedMileageOpenUpper = await request.get(
+    absoluteUrl("/api/listings/page?mileageFrom=18000&page=1&pageSize=24"),
+  );
+  expect(pagedMileageOpenUpper.status()).toBe(200);
+  const pagedMileageOpenUpperPayload = await pagedMileageOpenUpper.json();
+  expect(pagedMileageOpenUpperPayload.totalCount)
+    .toBe(cards.filter((card: { mileage: number }) => card.mileage >= 18000).length);
+
+  const pagedMileageOpenLower = await request.get(
+    absoluteUrl("/api/listings/page?mileageTo=8000&page=1&pageSize=24"),
+  );
+  expect(pagedMileageOpenLower.status()).toBe(200);
+  const pagedMileageOpenLowerPayload = await pagedMileageOpenLower.json();
+  expect(pagedMileageOpenLowerPayload.totalCount)
+    .toBe(cards.filter((card: { mileage: number }) => card.mileage <= 8000).length);
+
+  const pagedMileageZeroToMax = await request.get(
+    absoluteUrl("/api/listings/page?mileageFrom=0&mileageTo=2147483647&page=1&pageSize=24"),
+  );
+  expect(pagedMileageZeroToMax.status()).toBe(200);
+  expect((await pagedMileageZeroToMax.json()).totalCount).toBe(cards.length);
+
+  const pagedBlankMileage = await request.get(
+    absoluteUrl("/api/listings/page?mileageFrom=&mileageTo=%20%20&page=1&pageSize=24"),
+  );
+  expect(pagedBlankMileage.status()).toBe(200);
+  expect((await pagedBlankMileage.json()).totalCount).toBe(cards.length);
+
+  const teslaInMileageRange = teslaCards.filter((card: { mileage: number }) => card.mileage <= 15000);
+  const pagedMileageWithMakeAndSort = await request.get(
+    absoluteUrl("/api/listings/page?make=tesla&mileageFrom=0&mileageTo=15000&sort=year-desc&page=1&pageSize=24"),
+  );
+  expect(pagedMileageWithMakeAndSort.status()).toBe(200);
+  const pagedMileageWithMakeAndSortPayload = await pagedMileageWithMakeAndSort.json();
+  expect(pagedMileageWithMakeAndSortPayload.totalCount).toBe(teslaInMileageRange.length);
+  expect(pagedMileageWithMakeAndSortPayload.items.every(
+    (card: { make: string; mileage: number }) =>
+      card.make.toLowerCase() === "tesla" && card.mileage >= 0 && card.mileage <= 15000,
+  )).toBe(true);
+  expect(isOrderedByYear(pagedMileageWithMakeAndSortPayload.items, "desc")).toBe(true);
+
+  for (const invalidMileageRoute of [
+    "/api/listings/page?mileageFrom=abc&page=1&pageSize=8",
+    "/api/listings/page?mileageTo=abc&page=1&pageSize=8",
+    "/api/listings/page?mileageFrom=-1&page=1&pageSize=8",
+    "/api/listings/page?mileageFrom=2147483648&page=1&pageSize=8",
+    "/api/listings/page?mileageFrom=12.5&page=1&pageSize=8",
+    "/api/listings/page?mileageFrom=2000&mileageTo=1000&page=1&pageSize=8",
+  ]) {
+    const invalidMileage = await request.get(absoluteUrl(invalidMileageRoute));
+    expect(invalidMileage.status()).toBe(400);
+    expect(invalidMileage.headers()["content-type"]).toContain("application/problem+json");
+    const invalidMileageProblem = await invalidMileage.json();
+    expect(invalidMileageProblem.title).toBe("Invalid mileage range parameters.");
+    expect(typeof invalidMileageProblem.traceId).toBe("string");
+    expect(invalidMileageProblem.traceId.length).toBeGreaterThan(0);
+  }
 
   const beyondLastPage = await request.get(absoluteUrl("/api/listings/page?page=2147483647&pageSize=8"));
   expect(beyondLastPage.status()).toBe(200);

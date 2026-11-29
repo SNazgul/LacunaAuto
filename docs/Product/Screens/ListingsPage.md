@@ -1,0 +1,37 @@
+# Listings Page (`/listings`)
+
+This page lets visitors narrow and page through published vehicle listings. The shared design rules remain in [UI_SPEC.md](../UI/UI_SPEC.md); this document records the implemented screen and query contract.
+
+## Screen behavior
+
+- The header shows the localized filtered result count, loading label, or error label. The sort selector supports default ID order, newest model year, and oldest model year, with ID ascending as the tie-breaker.
+- Make and model are searchable comboboxes. Typing narrows suggestions without requesting listings. Selecting a make loads its models and clears any selected model. Make/model options describe the published catalog independently of the current filters.
+- The model-year group has optional inclusive From/To fields. A valid bound applies on blur or Enter. An empty field removes that bound. Invalid input shows a localized error beside the fields and leaves the last applied results in place without sending a request.
+- The mileage group has optional inclusive From/To kilometer fields. A valid draft applies on blur or Enter and normalizes to an integer. Escape restores the applied values. Invalid drafts show a localized accessible error and preserve the last applied results without sending a request.
+- Fuel type and transmission are localized selectors; the unset option removes only that filter. Selecting either keeps all other applied filters.
+- Every filter or sort change resets the page to 1. The page size is 8. Previous/Next controls show the filtered page count. A page made invalid by catalog shrink recovers once to the last valid page. Retry preserves the applied filters and page.
+- Loading, empty, and error states are localized in English, Ukrainian, and Russian. The controls stay inside the viewport at 390 and 1440 pixels.
+
+## Public query contract
+
+`GET /api/listings/page` is anonymous and returns published listings only.
+
+| Parameter | Behavior |
+| --- | --- |
+| `make` | Exact case-insensitive match; absent or blank means unset. |
+| `model` | Exact case-insensitive match; requires a nonblank `make`. |
+| `yearFrom`, `yearTo` | Optional inclusive integer model years from 1886 through 9999. |
+| `mileageFrom`, `mileageTo` | Optional inclusive whole kilometers from 0 through 2147483647. |
+| `fuelType`, `transmission` | Optional case-insensitive enum names; absent or blank means unset. |
+| `sort` | `year-desc` or `year-asc`; absent, blank, or unsupported uses ID ascending. |
+| `page`, `pageSize` | One-based page defaults to 1; size defaults to 8 and cannot exceed 24. |
+
+All predicates are applied before count and paging. Sorting follows filtering and uses ID ascending to break equal-year ties. A page beyond the last page returns 200 with empty items and the filtered totals.
+
+Malformed or inverted year bounds, unsupported fuel/transmission values, and model without make return `400 application/problem+json` with a `traceId` and the title `Invalid listings filters.` Malformed, negative, overflowing, or inverted mileage bounds return the same status and content type with the title `Invalid mileage range parameters.` Malformed pagination retains its separate problem title. The Web proxy forwards each nonblank parameter, including invalid values, and passes the API's 400 ProblemDetails through unchanged. API outages retain the existing 502 response.
+
+Home (`GET /api/listings`) and details (`GET /api/listings/{id}`) do not use these page filters. `GET /api/listings/makes` and `GET /api/listings/models` remain independent of the current page filters.
+
+## Remaining scope
+
+Location, price, body type, free-text search, active-filter chips, and the full-screen filter panel are not implemented on this screen. Mileage-based sorting and filtering on Home or Details are also not implemented.

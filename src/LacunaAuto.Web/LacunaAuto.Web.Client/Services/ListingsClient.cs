@@ -40,7 +40,7 @@ public sealed class ListingsClient(HttpClient httpClient)
             ?? throw new JsonException("The listings response was empty.");
     }
 
-    public async Task<PagedVehicleListingsModel> GetListingsPageAsync(
+    public Task<PagedVehicleListingsModel> GetListingsPageAsync(
         string? make,
         string? model,
         string? sort,
@@ -48,8 +48,27 @@ public sealed class ListingsClient(HttpClient httpClient)
         int pageSize,
         CancellationToken cancellationToken)
     {
+        return GetListingsPageAsync(make, model, sort, null, null, null, null, page, pageSize, null, null, cancellationToken);
+    }
+
+    public async Task<PagedVehicleListingsModel> GetListingsPageAsync(
+        string? make,
+        string? model,
+        string? sort,
+        int? yearFrom,
+        int? yearTo,
+        string? fuelType,
+        string? transmission,
+        int page,
+        int pageSize,
+        int? mileageFrom,
+        int? mileageTo,
+        CancellationToken cancellationToken)
+    {
         ValidatePagination(page, pageSize);
-        var route = BuildListingsPageRoute(make, model, sort, page, pageSize);
+        ValidateMileageBound(mileageFrom, nameof(mileageFrom));
+        ValidateMileageBound(mileageTo, nameof(mileageTo));
+        var route = BuildListingsPageRoute(make, model, sort, yearFrom, yearTo, fuelType, transmission, page, pageSize, mileageFrom, mileageTo);
         return await _httpClient.GetFromJsonAsync<PagedVehicleListingsModel>(route, _jsonOptions, cancellationToken)
             ?? throw new JsonException("The paged listings response was empty.");
     }
@@ -134,9 +153,20 @@ public sealed class ListingsClient(HttpClient httpClient)
             : $"api/listings?{string.Join("&", queryValues)}";
     }
 
-    private static string BuildListingsPageRoute(string? make, string? model, string? sort, int page, int pageSize)
+    private static string BuildListingsPageRoute(
+        string? make,
+        string? model,
+        string? sort,
+        int? yearFrom,
+        int? yearTo,
+        string? fuelType,
+        string? transmission,
+        int page,
+        int pageSize,
+        int? mileageFrom,
+        int? mileageTo)
     {
-        var queryValues = new List<string>(5);
+        var queryValues = new List<string>(11);
 
         if (!string.IsNullOrWhiteSpace(make))
         {
@@ -148,14 +178,44 @@ public sealed class ListingsClient(HttpClient httpClient)
             queryValues.Add($"model={Uri.EscapeDataString(model.Trim())}");
         }
 
+        if (yearFrom is not null)
+        {
+            queryValues.Add($"yearFrom={yearFrom.Value}");
+        }
+
+        if (yearTo is not null)
+        {
+            queryValues.Add($"yearTo={yearTo.Value}");
+        }
+
         var normalizedSort = NormalizeSort(sort);
         if (normalizedSort is not null)
         {
             queryValues.Add($"sort={Uri.EscapeDataString(normalizedSort)}");
         }
 
+        if (!string.IsNullOrWhiteSpace(fuelType))
+        {
+            queryValues.Add($"fuelType={Uri.EscapeDataString(fuelType.Trim())}");
+        }
+
+        if (!string.IsNullOrWhiteSpace(transmission))
+        {
+            queryValues.Add($"transmission={Uri.EscapeDataString(transmission.Trim())}");
+        }
+
         queryValues.Add($"page={page}");
         queryValues.Add($"pageSize={pageSize}");
+
+        if (mileageFrom is not null)
+        {
+            queryValues.Add($"mileageFrom={mileageFrom.Value}");
+        }
+
+        if (mileageTo is not null)
+        {
+            queryValues.Add($"mileageTo={mileageTo.Value}");
+        }
 
         return $"api/listings/page?{string.Join("&", queryValues)}";
     }
@@ -170,6 +230,14 @@ public sealed class ListingsClient(HttpClient httpClient)
         if (pageSize < 1 || pageSize > _maximumPageSize)
         {
             throw new ArgumentOutOfRangeException(nameof(pageSize), pageSize, $"Page size must be between 1 and {_maximumPageSize}.");
+        }
+    }
+
+    private static void ValidateMileageBound(int? mileage, string parameterName)
+    {
+        if (mileage is < 0)
+        {
+            throw new ArgumentOutOfRangeException(parameterName, mileage, "Mileage bounds must be greater than or equal to 0.");
         }
     }
 

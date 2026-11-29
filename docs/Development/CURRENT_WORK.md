@@ -2,29 +2,26 @@
 
 ## Current Goal
 
-Integrate the verified responsive Qwen reviewer and continue the listings browsing slice.
+Continue milestone 2 browsing from the verified combined catalog filters.
 
 ## Now
 
-- [x] Define the minimum listing/domain data required by the accepted Home, Listings, and Listing Details UI.
-- [x] Add the first PostgreSQL / EF Core persistence slice and reproducible development data for browsing.
-- [x] Add the minimal public browsing API needed by the existing UI.
-- [x] Connect the existing browsing UI to the real API without redesigning accepted screens.
-- [x] Merge Slice 2.1B (PR #19, squash commit `0865ea5`).
-- [x] Add bounded layout and screenshot tools for 390×844, 768×1024, and 1440×900.
-- [x] Add the two-image Vision smoke, PNG transport after tool responses, and the responsive evidence requirement for UI `PASS`.
-- [x] Verify pixel interpretation on the configured STRATA endpoint and the exact-SHA GitHub artifact/check path.
+- [x] Integrate make/model, model-year range, mileage range, fuel type, transmission, sorting, and pagination through the UI, Web proxy, API, and published-only query.
+- [x] Verify combined filtering before count and paging, validation responses, localization, browser behavior, and 390/1440 px layouts.
 
-Keep this as a small end-to-end slice. Do not start authentication, listing management, photo upload/storage implementation, chat, or Hybrid work in this task.
+Keep the next change as a small end-to-end slice. Authentication, listing management, photo upload/storage, chat, and Hybrid work remain separate.
 
 ## Next
 
-Continue the product roadmap with the first agreed browsing behavior.
-
-- continue milestone 2 with additional filters in separate slices;
-- keep prices in each listing's original currency until real conversion is explicitly implemented.
+Choose the next agreed browsing behavior from the product roadmap. Keep prices in each listing's original currency until real conversion is explicitly implemented.
 
 ## Recently Completed
+
+- Integrated public catalog filters verified on 2026-11-29.
+  - The Listings page, browser client, Web proxy, and API now combine make/model, optional inclusive year (1886..9999) and mileage (0..2147483647 km) bounds, fuel type, transmission, model-year sorting, and pagination. Every selected predicate runs before count and paging; changing one filter preserves the others and resets page to 1.
+  - Invalid year, mileage, fuel, transmission, model, and pagination parameters retain their respective 400 ProblemDetails with trace IDs. Local range errors preserve the last applied results. EN/UK/RU controls and empty/error states remain available.
+  - Combined tests cover all filters in one API request with count and paging, all browser-client query parameters, live Web proxy to PostgreSQL with all parameters, and browser filter state. API tests passed **90/90**, UI.Shared tests **86/86**, and the full Release-hosted Playwright suite **71/71**. After a desktop header layout adjustment, focused Listings/responsive tests passed **25/25**. Applied-filter layouts at 390 and 1440 px had no horizontal overflow or browser errors.
+  - API and Web builds and Release publish passed. Full-solution restore, build, and test are blocked by the existing missing MAUI Android workload (`NETSDK1147`); targeted project builds and tests passed. The screen contract is in `docs/Product/Screens/ListingsPage.md` and `docs/Product/UI/UI_SPEC.md`.
 
 - Increased the STRATA Vision smoke timeout from 60 to 240 seconds. All eight runner tests passed, and the two-PNG check accepted a loopback response delayed by 65 seconds.
 

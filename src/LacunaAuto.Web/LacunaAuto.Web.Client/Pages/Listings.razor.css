@@ -9,6 +9,7 @@
     padding: var(--spacing-md) var(--spacing-base);
     border-bottom: 1px solid var(--color-border);
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: var(--spacing-sm);
     position: sticky;
@@ -62,17 +63,19 @@
 }
 
 .header-controls {
-    flex: 0 0 auto;
+    flex: 1 0 100%;
     min-width: 0;
-    width: clamp(136px, 44vw, 228px);
-    display: flex;
-    flex-direction: column;
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: var(--spacing-xs);
 }
 
 .sort-filter,
 .make-filter,
-.model-filter {
+.model-filter,
+.fuel-filter,
+.transmission-filter {
     min-width: 0;
     width: 100%;
 }
@@ -130,6 +133,101 @@
 
 .searchable-filter {
     position: relative;
+}
+
+.year-filter {
+    min-width: 0;
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.year-range-label {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--color-text-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.year-range-controls {
+    display: flex;
+    align-items: flex-end;
+    gap: var(--spacing-xs);
+    min-width: 0;
+}
+
+.year-bound {
+    flex: 1 1 0;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.year-bound-label {
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--color-text-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.year-range-separator {
+    flex: 0 0 auto;
+    height: 40px;
+    display: flex;
+    align-items: center;
+    font-size: 14px;
+    color: var(--color-text-muted);
+}
+
+.year-bound-input {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    height: 40px;
+    background-color: var(--color-background);
+    border: 1px solid var(--color-border);
+    border-radius: 20px;
+    transition: border-color 0.2s, color 0.2s;
+    color: var(--color-text-primary);
+    padding: 0 var(--spacing-sm);
+    font-size: 14px;
+    font-weight: 500;
+    line-height: normal;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    box-sizing: border-box;
+}
+
+.year-bound-input:focus {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+}
+
+.year-bound-input:not(:disabled):hover {
+    border-color: var(--color-text-secondary);
+}
+
+.year-bound-input[aria-invalid='true'] {
+    border-color: var(--color-accent);
+}
+
+.year-bound-input:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.year-range-error {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--color-accent);
+    overflow-wrap: break-word;
 }
 
 .sort-filter-select,
@@ -225,6 +323,77 @@
     font-size: 13px;
 }
 
+.mileage-filter {
+    width: 100%;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xs);
+    padding: var(--spacing-sm) var(--spacing-base) 0;
+    background-color: var(--color-background);
+    border-bottom: 1px solid var(--color-border);
+}
+
+.mileage-filter-heading {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--color-text-secondary);
+}
+
+.mileage-filter-fields {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-xs);
+    min-width: 0;
+}
+
+.mileage-filter-input {
+    flex: 1 1 0;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    height: 40px;
+    background-color: var(--color-background);
+    border: 1px solid var(--color-border);
+    cursor: text;
+    border-radius: 20px;
+    transition: border-color 0.2s, color 0.2s;
+    color: var(--color-text-primary);
+    padding: 0 var(--spacing-base);
+    font-size: 14px;
+    font-weight: 500;
+    line-height: normal;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.mileage-filter-input:focus {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+}
+
+.mileage-filter-input:hover {
+    border-color: var(--color-text-secondary);
+}
+
+.mileage-filter-input[aria-invalid="true"] {
+    border-color: var(--color-accent);
+}
+
+.mileage-filter-separator {
+    flex: 0 0 auto;
+    color: var(--color-text-muted);
+    font-size: 14px;
+}
+
+.mileage-filter-error {
+    margin: 0;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--color-accent);
+}
+
 .listings-content {
     padding: var(--spacing-base);
     display: flex;
@@ -299,6 +468,10 @@
 }
 
 @media (min-width: 600px) {
+    .page-header {
+        flex-wrap: wrap;
+    }
+
     .page-header,
     .listings-content,
     .pagination-controls {
@@ -318,15 +491,45 @@
     }
 
     .header-controls {
-        width: auto;
+        flex: 1 0 100%;
+        width: 100%;
+        display: flex;
+        max-width: 100%;
         flex-direction: row;
+        flex-wrap: wrap;
+        justify-content: flex-start;
         gap: var(--spacing-sm);
     }
 
     .sort-filter,
     .make-filter,
-    .model-filter {
-        width: clamp(136px, 20vw, 220px);
+    .model-filter,
+    .fuel-filter,
+    .transmission-filter {
+        width: clamp(136px, 15vw, 180px);
+    }
+
+    .year-filter {
+        width: clamp(140px, 21vw, 220px);
+    }
+
+    .mileage-filter {
+        width: min(calc(100% - (var(--spacing-base) * 2)), 1240px);
+        margin: 0 auto;
+        flex-direction: row;
+        align-items: center;
+        justify-content: flex-end;
+        gap: var(--spacing-sm);
+        padding: var(--spacing-md) var(--spacing-base) 0;
+    }
+
+    .mileage-filter-fields {
+        width: auto;
+    }
+
+    .mileage-filter-input {
+        flex: 0 0 auto;
+        width: clamp(120px, 16vw, 180px);
     }
 
     .pagination-controls {

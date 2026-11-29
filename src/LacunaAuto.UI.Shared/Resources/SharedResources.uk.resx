@@ -124,6 +124,12 @@
   <data name="AllModels" xml:space="preserve">
     <value>Усі моделі</value>
   </data>
+  <data name="AllFuelTypes" xml:space="preserve">
+    <value>Усе паливо</value>
+  </data>
+  <data name="AllTransmissions" xml:space="preserve">
+    <value>Усі коробки</value>
+  </data>
   <data name="Sell" xml:space="preserve">
     <value>Продати</value>
   </data>
@@ -221,6 +227,43 @@
   </data>
   <data name="ErrorLoadingModels" xml:space="preserve">
     <value>Не вдалося завантажити моделі</value>
+  </data>
+  <!-- Listings year range -->
+  <data name="ModelYears" xml:space="preserve">
+    <value>Рік випуску</value>
+  </data>
+  <data name="YearFromLabel" xml:space="preserve">
+    <value>Від року</value>
+  </data>
+  <data name="YearToLabel" xml:space="preserve">
+    <value>До року</value>
+  </data>
+  <data name="YearRangeInvalidFormat" xml:space="preserve">
+    <value>Вкажіть рік від 1886 до 9999.</value>
+  </data>
+  <data name="YearRangeInverted" xml:space="preserve">
+    <value>Початковий рік має бути раніше за кінцевий.</value>
+  </data>
+  <data name="MileageRange" xml:space="preserve">
+    <value>Пробіг (км)</value>
+  </data>
+  <data name="MileageFrom" xml:space="preserve">
+    <value>Пробіг від у кілометрах</value>
+  </data>
+  <data name="MileageTo" xml:space="preserve">
+    <value>Пробіг до у кілометрах</value>
+  </data>
+  <data name="MileageFromPlaceholder" xml:space="preserve">
+    <value>Від, км</value>
+  </data>
+  <data name="MileageToPlaceholder" xml:space="preserve">
+    <value>До, км</value>
+  </data>
+  <data name="InvalidMileageRange" xml:space="preserve">
+    <value>Введіть цілі кілометри від 0 до 2147483647</value>
+  </data>
+  <data name="InvertedMileageRange" xml:space="preserve">
+    <value>Мінімальний пробіг не може бути більшим за максимальний</value>
   </data>
   <data name="NotFound" xml:space="preserve">
     <value>Не знайдено</value>
