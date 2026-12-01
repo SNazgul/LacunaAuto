@@ -88,6 +88,17 @@ const selectByMileageRange = (
   (mileageFrom === null || listing.mileage >= mileageFrom) &&
   (mileageTo === null || listing.mileage <= mileageTo));
 
+// The API matches the location label exactly and case-insensitively; a partial label
+// (a prefix) must not match.
+const selectByLocation = (listings: ListingCard[], location: string | null): ListingCard[] => {
+  if (location === null) {
+    return listings;
+  }
+
+  const expected = location.toLowerCase();
+  return listings.filter((listing) => (listing.location ?? "").trim().toLowerCase() === expected);
+};
+
 const createPagedResponse = (listings: ListingCard[], page: number, pageSize: number) => {
   const totalCount = listings.length;
   const totalPages = totalCount === 0 ? 0 : Math.ceil(totalCount / pageSize);
@@ -145,6 +156,34 @@ const routeModelOptions = async (route: Route, listings: ListingCard[]) => {
   await route.fulfill({ json: createModelOptions(listings, make) });
 };
 
+// Mirrors GET /api/listings/locations: every published listing contributes, labels stay
+// exactly as stored, duplicates are removed case-insensitively keeping the first (lowest id)
+// label, and the result is sorted case-insensitively.
+const createLocationOptions = (listings: ListingCard[]): string[] => {
+  const seenLocations = new Set<string>();
+  const locations: string[] = [];
+  for (const listing of listings) {
+    const location = listing.location;
+    if (location === null || location.trim().length === 0) {
+      continue;
+    }
+
+    const key = location.toLowerCase();
+    if (!seenLocations.has(key)) {
+      seenLocations.add(key);
+      locations.push(location);
+    }
+  }
+
+  return locations.sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
+};
+
+const mockLocationOptions = async (page: Page, listings: ListingCard[]): Promise<void> => {
+  await page.route("**/api/listings/locations", async route => {
+    await route.fulfill({ json: createLocationOptions(listings) });
+  });
+};
+
 type RequestedPage = {
   page: number;
   make: string | null;
@@ -152,9 +191,10 @@ type RequestedPage = {
   sort: string | null;
   mileageFrom: number | null;
   mileageTo: number | null;
+  location: string | null;
 };
 
-// Mocks the make/model option routes plus the paged listings route with the same
+// Mocks the make/model/option routes plus the paged listings route with the same
 // filter-before-count-and-paging order the API implements.
 const mockListingsRoutes = async (
   page: Page,
@@ -165,11 +205,71 @@ const mockListingsRoutes = async (
     await route.fulfill({ json: createMakeOptions(listings) });
   });
   await page.route("**/api/listings/models*", async route => routeModelOptions(route, listings));
+  await mockLocationOptions(page, listings);
   await page.route("**/api/listings/page*", async route => {
     const url = new URL(route.request().url());
     const make = normalizeFilter(url.searchParams.get("make"));
     const model = normalizeFilter(url.searchParams.get("model"));
     const sort = url.searchParams.get("sort");
+    const mileageFrom = parseMileageParam(url.searchParams.get("mileageFrom"));
+    const mileageTo = parseMileageParam(url.searchParams.get("mileageTo"));
+    const location = normalizeFilter(url.searchParams.get("location"));
+    const pageNumber = Number(url.searchParams.get("page") ?? "1");
+    const pageSize = Number(url.searchParams.get("pageSize") ?? PAGE_SIZE.toString());
+    if (model !== null && make === null) {
+      await route.fulfill({ status: 400, json: PROBLEM_DETAILS });
+      return;
+    }
+
+    requested.push({ page: pageNumber, make, model, sort, mileageFrom, mileageTo, location });
+
+    const locationFiltered = selectByLocation(
+      selectByMileageRange(
+        selectByMakeAndModel(listings, make, model),
+        mileageFrom,
+        mileageTo,
+      ),
+      location,
+    );
+    await route.fulfill({
+      json: createPagedResponse(orderListings(locationFiltered, sort), pageNumber, pageSize),
+    });
+  });
+};
+
+const parseIntParam = (url: URL, name: string): number | null => {
+  const raw = normalizeFilter(url.searchParams.get(name));
+  if (raw === null) {
+    return null;
+  }
+
+  const parsed = Number(raw);
+  return Number.isInteger(parsed) ? parsed : null;
+};
+
+// Mocks every listings route (options + page) with the API's filter-before-count-and-paging
+// order, and records the exact query string of each listings page request.
+const mockFilterableListingsRoutes = async (
+  page: Page,
+  listings: ListingCard[],
+  requestedQueries: string[],
+): Promise<void> => {
+  await page.route("**/api/listings/makes", async route => {
+    await route.fulfill({ json: createMakeOptions(listings) });
+  });
+  await page.route("**/api/listings/models*", async route => routeModelOptions(route, listings));
+  await mockLocationOptions(page, listings);
+  await page.route("**/api/listings/page*", async route => {
+    const url = new URL(route.request().url());
+    requestedQueries.push(url.searchParams.toString());
+    const make = normalizeFilter(url.searchParams.get("make"));
+    const model = normalizeFilter(url.searchParams.get("model"));
+    const sort = url.searchParams.get("sort");
+    const location = normalizeFilter(url.searchParams.get("location"));
+    const fuel = normalizeFilter(url.searchParams.get("fuelType"));
+    const transmission = normalizeFilter(url.searchParams.get("transmission"));
+    const yearFrom = parseIntParam(url, "yearFrom");
+    const yearTo = parseIntParam(url, "yearTo");
     const mileageFrom = parseMileageParam(url.searchParams.get("mileageFrom"));
     const mileageTo = parseMileageParam(url.searchParams.get("mileageTo"));
     const pageNumber = Number(url.searchParams.get("page") ?? "1");
@@ -179,23 +279,62 @@ const mockListingsRoutes = async (
       return;
     }
 
-    requested.push({ page: pageNumber, make, model, sort, mileageFrom, mileageTo });
-
-    const mileageFiltered = selectByMileageRange(
-      selectByMakeAndModel(listings, make, model),
-      mileageFrom,
-      mileageTo,
+    let filtered = selectByLocation(
+      selectByMileageRange(selectByMakeAndModel(listings, make, model), mileageFrom, mileageTo),
+      location,
     );
-    await route.fulfill({
-      json: createPagedResponse(orderListings(mileageFiltered, sort), pageNumber, pageSize),
-    });
+    if (fuel !== null) {
+      filtered = filtered.filter(listing => listing.fuelType === fuel);
+    }
+
+    if (transmission !== null) {
+      filtered = filtered.filter(listing => listing.transmission === transmission);
+    }
+
+    filtered = filtered.filter(listing =>
+      (yearFrom === null || listing.year >= yearFrom) &&
+      (yearTo === null || listing.year <= yearTo));
+    await route.fulfill({ json: createPagedResponse(orderListings(filtered, sort), pageNumber, pageSize) });
   });
 };
 
+const trackLocationOptionRequests = (page: Page): string[] => {
+  const urls: string[] = [];
+  page.on("request", request => {
+    if (new URL(request.url()).pathname === "/api/listings/locations") {
+      urls.push(request.url());
+    }
+  });
+
+  return urls;
+};
+
+// An option row is a <li role="option"> whose only interactive element is the nested
+// <button class="filter-option-button"> (its mousedown default is prevented so the combobox
+// keeps focus). Mouse selection has to drive that button: clicking the list item itself leaves
+// the typed draft unapplied. Keyboard selection is covered separately by the Enter tests.
+const comboboxListboxSelector = async (combobox: Locator): Promise<string> => {
+  const listboxId = await combobox.getAttribute("aria-controls");
+  expect(listboxId, "every listings combobox references its own option listbox").not.toBeNull();
+  return `#${listboxId}`;
+};
+
+const optionButton = (page: Page, listboxSelector: string, optionText: string): Locator =>
+  page.locator(listboxSelector).getByRole("option", { name: optionText, exact: true }).locator("button");
+
+// optionText must identify exactly one option of the combobox, as in every listing filter label.
 const selectComboboxOption = async (page: Page, combobox: Locator, optionText: string) => {
+  const listboxSelector = await comboboxListboxSelector(combobox);
   await combobox.click();
   await combobox.fill(optionText);
-  await page.getByRole("option", { name: optionText, exact: true }).click();
+  // The popup is re-rendered by Blazor after the draft is typed. Waiting until the narrowed list
+  // shows exactly the requested option synchronises the click with that render, and the click is
+  // then aimed at that row's own button instead of a list item or a stale row.
+  await expect(page.locator(listboxSelector).getByRole("option")).toHaveText([optionText]);
+  await optionButton(page, listboxSelector, optionText).click();
+  // Applying an option closes its popup: this confirms the selection reached the app before the
+  // caller asserts on listings requests or rendered cards.
+  await expect(page.locator(listboxSelector)).toHaveCount(0);
 };
 
 const expectActiveOptionVisible = async (page: Page, combobox: Locator, listboxSelector: string) => {
@@ -316,6 +455,7 @@ test.describe("Listings screen", () => {
       await route.fulfill({ json: createPagedResponse(orderListings(filtered, sort), pageNumber, pageSize) });
     });
     await page.route("**/api/listings/models*", async route => routeModelOptions(route, allListings));
+    await mockLocationOptions(page, allListings);
 
     await gotoApp(page, "/listings", ".listings-page");
     await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
@@ -379,6 +519,7 @@ test.describe("Listings screen", () => {
       await route.fulfill({ json: createPagedResponse(orderListings(filtered, sort), pageNumber, pageSize) });
     });
     await page.route("**/api/listings/models*", async route => routeModelOptions(route, allListings));
+    await mockLocationOptions(page, allListings);
 
     await gotoApp(page, "/listings", ".listings-page");
     await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
@@ -447,6 +588,7 @@ test.describe("Listings screen", () => {
       await route.fulfill({ json: createPagedResponse(orderListings(filtered, sort), pageNumber, pageSize) });
     });
     await page.route("**/api/listings/models*", async route => routeModelOptions(route, allListings));
+    await mockLocationOptions(page, allListings);
 
     await gotoApp(page, "/listings", ".listings-page");
     await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
@@ -532,6 +674,7 @@ test.describe("Listings screen", () => {
       await route.fulfill({ json: createPagedResponse(orderListings(filtered, sort), pageNumber, pageSize) });
     });
     await page.route("**/api/listings/models*", async route => routeModelOptions(route, allListings));
+    await mockLocationOptions(page, allListings);
 
     await gotoApp(page, "/listings", ".listings-page");
     await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
@@ -619,6 +762,7 @@ test.describe("Listings screen", () => {
       await route.fulfill({ json: createMakeOptions(allListings) });
     });
     await page.route("**/api/listings/models*", async route => routeModelOptions(route, allListings));
+    await mockLocationOptions(page, allListings);
     await page.route("**/api/listings/page*", async route => {
       listingsRequests++;
       const url = new URL(route.request().url());
@@ -768,6 +912,7 @@ test.describe("Listings screen", () => {
 
       await route.fulfill({ json: createModelOptions(allListings, make) });
     });
+    await mockLocationOptions(page, allListings);
 
     await gotoApp(page, "/listings", ".listings-page");
     await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
@@ -860,6 +1005,7 @@ test.describe("Listings screen", () => {
       await route.fulfill({ json: createPagedResponse(orderListings(filtered, sort), pageNumber, pageSize) });
     });
     await page.route("**/api/listings/models*", async route => routeModelOptions(route, allListings));
+    await mockLocationOptions(page, allListings);
 
     await gotoApp(page, "/listings", ".listings-page");
     await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
@@ -924,9 +1070,7 @@ test.describe("Listings screen", () => {
     await expect(modelFilter).not.toHaveValue("");
     await expect(page.locator(".listing-card")).toHaveCount(1);
 
-    await modelFilter.click();
-    await modelFilter.fill("Series 03");
-    await page.getByRole("option", { name: "Series 03", exact: true }).click();
+    await selectComboboxOption(page, modelFilter, "Series 03");
     await expect(modelFilter).toHaveValue("Series 03");
     await expect(page.locator(".listing-card")).toHaveCount(1);
 
@@ -980,6 +1124,7 @@ test.describe("Listings screen", () => {
       await route.fulfill({ json: createPagedResponse(orderListings(filtered, sort), pageNumber, pageSize) });
     });
     await page.route("**/api/listings/models*", async route => routeModelOptions(route, allListings));
+    await mockLocationOptions(page, allListings);
 
     await gotoApp(page, "/listings", ".listings-page");
     await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
@@ -1049,6 +1194,7 @@ test.describe("Listings screen", () => {
       await route.fulfill({ json: createPagedResponse(orderListings(filtered, sort), pageNumber, pageSize) });
     });
     await page.route("**/api/listings/models*", async route => routeModelOptions(route, allListings));
+    await mockLocationOptions(page, allListings);
 
     await gotoApp(page, "/listings", ".listings-page");
     await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
@@ -1116,6 +1262,7 @@ test.describe("Listings screen", () => {
       await route.fulfill({ json: createPagedResponse(orderListings(filtered, sort), pageNumber, pageSize) });
     });
     await page.route("**/api/listings/models*", async route => routeModelOptions(route, allListings));
+    await mockLocationOptions(page, allListings);
 
     await gotoApp(page, "/listings", ".listings-page");
     await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
@@ -1184,7 +1331,7 @@ test.describe("Listings screen", () => {
     await expect(page.locator(".listing-card")).toHaveCount(8);
     await expect(pageIndicator).toHaveText("Page 1 of 1");
     expect(requested.at(-1)).toEqual({
-      page: 1, make: null, model: null, sort: null, mileageFrom: 10000, mileageTo: null,
+      page: 1, make: null, model: null, sort: null, mileageFrom: 10000, mileageTo: null, location: null,
     });
 
     // Enter applies the upper bound; the blur that follows must not fetch again.
@@ -1207,7 +1354,7 @@ test.describe("Listings screen", () => {
       "Model 7 Base",
     ]);
     expect(requested.at(-1)).toEqual({
-      page: 1, make: "Tesla", model: null, sort: "year-desc", mileageFrom: 10000, mileageTo: 18000,
+      page: 1, make: "Tesla", model: null, sort: "year-desc", mileageFrom: 10000, mileageTo: 18000, location: null,
     });
 
     // A blank bound clears that bound only.
@@ -1216,7 +1363,7 @@ test.describe("Listings screen", () => {
     await expect(page.locator(".listing-card")).toHaveCount(5);
     await expect(sortFilter).toHaveValue("year-desc");
     expect(requested.at(-1)).toEqual({
-      page: 1, make: "Tesla", model: null, sort: "year-desc", mileageFrom: null, mileageTo: 18000,
+      page: 1, make: "Tesla", model: null, sort: "year-desc", mileageFrom: null, mileageTo: 18000, location: null,
     });
   });
 
@@ -1258,7 +1405,7 @@ test.describe("Listings screen", () => {
     await mileageTo.fill("1000");
     await expect(page.locator(".listing-card")).toHaveCount(2);
     expect(requested.at(-1)).toEqual({
-      page: 1, make: null, model: null, sort: null, mileageFrom: 5000, mileageTo: null,
+      page: 1, make: null, model: null, sort: null, mileageFrom: 5000, mileageTo: null, location: null,
     });
     const requestsAfterValidBound = requested.length;
 
@@ -1285,7 +1432,7 @@ test.describe("Listings screen", () => {
     await expect(page.locator(".listing-card")).toHaveCount(1);
     expect(requested.length).toBe(requestsAfterValidBound + 1);
     expect(requested.at(-1)).toEqual({
-      page: 1, make: null, model: null, sort: null, mileageFrom: 5000, mileageTo: 8000,
+      page: 1, make: null, model: null, sort: null, mileageFrom: 5000, mileageTo: 8000, location: null,
     });
   });
 
@@ -1333,7 +1480,7 @@ test.describe("Listings screen", () => {
     expect(requested.filter((item) =>
       item.mileageFrom === 3000 && item.mileageTo === null && item.sort === null).length).toBe(1);
     expect(requested.at(-1)).toEqual({
-      page: 1, make: null, model: null, sort: "year-desc", mileageFrom: 3000, mileageTo: null,
+      page: 1, make: null, model: null, sort: "year-desc", mileageFrom: 3000, mileageTo: null, location: null,
     });
 
     const viewport = page.viewportSize();
@@ -1487,6 +1634,7 @@ test.describe("Listings screen", () => {
       await route.fulfill({ json: createMakeOptions(allListings) });
     });
     await page.route("**/api/listings/models*", async route => routeModelOptions(route, allListings));
+    await mockLocationOptions(page, allListings);
     await page.route("**/api/listings/page*", async route => {
       const url = new URL(route.request().url());
       requestedQueries.push(url.searchParams.toString());
@@ -1697,6 +1845,7 @@ test.describe("Listings screen", () => {
       await route.fulfill({ json: createMakeOptions(allListings) });
     });
     await page.route("**/api/listings/models*", async route => routeModelOptions(route, allListings));
+    await mockLocationOptions(page, allListings);
     await page.route("**/api/listings/page*", async route => {
       const url = new URL(route.request().url());
       const make = normalizeFilter(url.searchParams.get("make"));
@@ -1759,6 +1908,7 @@ test.describe("Listings screen", () => {
 
     await page.route("**/api/listings/makes", route => route.fulfill({ json: ["Tesla"] }));
     await page.route("**/api/listings/models*", route => routeModelOptions(route, allListings));
+    await mockLocationOptions(page, allListings);
     await page.route("**/api/listings/page*", async route => {
       const url = new URL(route.request().url());
       requestedQueries.push(url.searchParams.toString());
@@ -1844,5 +1994,567 @@ test.describe("Listings screen", () => {
     await expect(page.locator("#listings-make-filter")).toHaveValue("Tesla");
     await expect(page.locator("#listings-model-filter")).toHaveValue("Model 3");
     expect(page.url()).toBe(initialUrl);
+  });
+
+  test("location selector reads its own options route and typing narrows suggestions without a listings request", async ({ page }) => {
+    const allListings: ListingCard[] = [
+      { id: 1, make: "Tesla", model: "Model 3", trimOrVariant: "Long Range", year: 2024, price: 45000, originalCurrencyCode: "USD", mileage: 12000, fuelType: "Electric", transmission: "Automatic", location: "Kyiv, Ukraine", imageUrl: "/images/vehicles/tesla-model-3.svg", isNew: true },
+      { id: 2, make: "BMW", model: "X5", trimOrVariant: "xDrive40i", year: 2023, price: 62000, originalCurrencyCode: "USD", mileage: 25000, fuelType: "Petrol", transmission: "Automatic", location: "Lviv, Ukraine", imageUrl: "/images/vehicles/bmw-x5.svg", isNew: false },
+      { id: 3, make: "Audi", model: "Q5", trimOrVariant: "S line", year: 2022, price: 43000, originalCurrencyCode: "USD", mileage: 41000, fuelType: "Diesel", transmission: "Automatic", location: "Odesa, Ukraine", imageUrl: "/images/vehicles/default.svg", isNew: false },
+      { id: 4, make: "Ford", model: "Mustang", trimOrVariant: "GT", year: 2021, price: 39000, originalCurrencyCode: "USD", mileage: 50000, fuelType: "Petrol", transmission: "Manual", location: null, imageUrl: "/images/vehicles/default.svg", isNew: false },
+      { id: 5, make: "Mazda", model: "CX-5", trimOrVariant: "Touring", year: 2020, price: 31000, originalCurrencyCode: "USD", mileage: 22000, fuelType: "Petrol", transmission: "Automatic", location: "   ", imageUrl: "/images/vehicles/default.svg", isNew: false },
+    ];
+    const requestedQueries: string[] = [];
+    await mockFilterableListingsRoutes(page, allListings, requestedQueries);
+    const locationOptionRequests = trackLocationOptionRequests(page);
+
+    await gotoApp(page, "/listings", ".listings-page");
+    await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
+
+    const locationFilter = page.locator("#listings-location-filter");
+    await expect(locationFilter).toBeEnabled();
+    await expect(locationFilter).toHaveAccessibleName("Location");
+    await expect(locationFilter).toHaveAttribute("placeholder", "All locations");
+    await expect(locationFilter).toHaveAttribute("role", "combobox");
+    await expect(locationFilter).toHaveAttribute("aria-autocomplete", "list");
+    await expect(locationFilter).toHaveAttribute("aria-haspopup", "listbox");
+    await expect(locationFilter).toHaveAttribute("aria-controls", "listings-location-options");
+    await expect(locationFilter).toHaveAttribute("aria-expanded", "false");
+
+    // The options come from the independent locations route and never carry a filter query.
+    // ensurePreferences may reload the document, so the baseline is the settled page's own read
+    // instead of an absolute request count.
+    await expect.poll(() => locationOptionRequests.length, "the listings page reads the locations options route").toBeGreaterThan(0);
+    const optionRequestsAfterLoad = locationOptionRequests.length;
+    expect(locationOptionRequests.every(url => new URL(url).search.length === 0)).toBe(true);
+    expect(requestedQueries.every(query => !new URLSearchParams(query).has("location"))).toBe(true);
+
+    await locationFilter.click();
+    await expect(locationFilter).toHaveAttribute("aria-expanded", "true");
+    await expect(locationFilter).toHaveAttribute("aria-activedescendant", "listings-location-option-0");
+    await expect(page.locator("#listings-location-options [role='option']")).toHaveText([
+      "All locations",
+      "Kyiv, Ukraine",
+      "Lviv, Ukraine",
+      "Odesa, Ukraine",
+    ]);
+
+    const listingsRequestsBeforeTyping = requestedQueries.length;
+    await locationFilter.fill("lv");
+    await expect(page.locator("#listings-location-options [role='option']")).toHaveText(["Lviv, Ukraine"]);
+    expect(requestedQueries.length, "typing narrows suggestions locally and must not fetch listings").toBe(listingsRequestsBeforeTyping);
+    expect(locationOptionRequests.length, "typing must not re-read the options route").toBe(optionRequestsAfterLoad);
+
+    await locationFilter.press("ArrowDown");
+    await locationFilter.press("Enter");
+    await expect.poll(() => requestedQueries.length).toBe(listingsRequestsBeforeTyping + 1);
+    await expect(locationFilter).toHaveValue("Lviv, Ukraine");
+    expect(new URLSearchParams(requestedQueries.at(-1)).get("location")).toBe("Lviv, Ukraine");
+    await expect(page.locator(".listing-card")).toHaveCount(1);
+    await expect(page.locator(".make-label")).toHaveText("BMW");
+    await expect(page.locator("#listings-location-options")).toHaveCount(0);
+
+    // An unapplied draft is abandoned by Escape and never reaches a listings request.
+    await locationFilter.click();
+    await locationFilter.fill("kie");
+    expect(requestedQueries.length).toBe(listingsRequestsBeforeTyping + 1);
+    await locationFilter.press("Escape");
+    await expect(locationFilter).toHaveValue("Lviv, Ukraine");
+    await expect(page.locator("#listings-location-options")).toHaveCount(0);
+    expect(requestedQueries.length).toBe(listingsRequestsBeforeTyping + 1);
+    expect(locationOptionRequests.length, "Escape must not re-read the options route").toBe(optionRequestsAfterLoad);
+  });
+
+  test("selecting and clearing a location composes with every filter, preserves them, and resets to page 1", async ({ page }) => {
+    const template: ListingCard = {
+      id: 1, make: "Tesla", model: "Model 3", trimOrVariant: "Base", year: 2021, price: 20000,
+      originalCurrencyCode: "USD", mileage: 1000, fuelType: "Electric", transmission: "Automatic",
+      location: "Kyiv, Ukraine", imageUrl: null, isNew: false,
+    };
+    const allListings = Array.from({ length: 14 }, (_, index): ListingCard => {
+      const id = index + 1;
+      return {
+        ...template,
+        id,
+        year: 2020 + id,
+        mileage: id * 1000,
+        location: id <= 8 ? "Kyiv, Ukraine" : "Lviv, Ukraine",
+      };
+    });
+    const requestedQueries: string[] = [];
+    await mockFilterableListingsRoutes(page, allListings, requestedQueries);
+
+    await gotoApp(page, "/listings", ".listings-page");
+    await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
+
+    const locationFilter = page.locator("#listings-location-filter");
+    const makeFilter = page.locator("#listings-make-filter");
+    const modelFilter = page.locator("#listings-model-filter");
+    const sortFilter = page.locator("#listings-sort-filter");
+    const pageIndicator = page.locator(".pagination-indicator");
+
+    await selectComboboxOption(page, makeFilter, "Tesla");
+    await selectComboboxOption(page, modelFilter, "Model 3");
+    await sortFilter.selectOption("year-desc");
+    await page.locator("#listings-year-from").fill("2022");
+    await page.locator("#listings-year-from").press("Enter");
+    await page.locator("#listings-year-to").fill("2032");
+    await page.locator("#listings-year-to").press("Enter");
+    await page.locator("#listings-mileage-from").fill("2000");
+    await page.locator("#listings-mileage-from").press("Enter");
+    await page.locator("#listings-fuel-filter").selectOption("Electric");
+    await page.locator("#listings-transmission-filter").selectOption("Automatic");
+
+    // Ids 2..12 satisfy every applied filter: 11 listings, so page 2 is showing before the
+    // location is chosen.
+    await expect(page.locator(".listing-card")).toHaveCount(8);
+    await expect(pageIndicator).toHaveText("Page 1 of 2");
+    await page.getByRole("button", { name: "Next" }).click();
+    await expect(pageIndicator).toHaveText("Page 2 of 2");
+    const requestsBeforeLocation = requestedQueries.length;
+
+    await selectComboboxOption(page, locationFilter, "Kyiv, Ukraine");
+    expect(requestedQueries.length, "a location change fetches exactly one page").toBe(requestsBeforeLocation + 1);
+    await expect(pageIndicator).toHaveText("Page 1 of 1");
+    await expect(page.locator(".listing-card")).toHaveCount(7);
+    expect(Object.fromEntries(new URLSearchParams(requestedQueries.at(-1)))).toMatchObject({
+      make: "Tesla", model: "Model 3", sort: "year-desc", yearFrom: "2022", yearTo: "2032",
+      mileageFrom: "2000", fuelType: "Electric", transmission: "Automatic",
+      location: "Kyiv, Ukraine", page: "1", pageSize: "8",
+    });
+    await expect(locationFilter).toHaveValue("Kyiv, Ukraine");
+    await expect(makeFilter).toHaveValue("Tesla");
+    await expect(modelFilter).toHaveValue("Model 3");
+    await expect(sortFilter).toHaveValue("year-desc");
+    await expect(page.locator("#listings-year-from")).toHaveValue("2022");
+    await expect(page.locator("#listings-year-to")).toHaveValue("2032");
+    await expect(page.locator("#listings-mileage-from")).toHaveValue("2000");
+    await expect(page.locator("#listings-fuel-filter")).toHaveValue("Electric");
+    await expect(page.locator("#listings-transmission-filter")).toHaveValue("Automatic");
+
+    await selectComboboxOption(page, locationFilter, "Lviv, Ukraine");
+    await expect(page.locator(".listing-card")).toHaveCount(4);
+    await expect(pageIndicator).toHaveText("Page 1 of 1");
+    expect(new URLSearchParams(requestedQueries.at(-1)).get("location")).toBe("Lviv, Ukraine");
+
+    // Clearing removes only the location filter and starts again on page 1.
+    await selectComboboxOption(page, locationFilter, "All locations");
+    await expect(page.locator(".listing-card")).toHaveCount(8);
+    await expect(pageIndicator).toHaveText("Page 1 of 2");
+    await expect(locationFilter).toHaveValue("");
+    expect(new URLSearchParams(requestedQueries.at(-1)).has("location")).toBe(false);
+    expect(Object.fromEntries(new URLSearchParams(requestedQueries.at(-1)))).toMatchObject({
+      make: "Tesla", model: "Model 3", sort: "year-desc", yearFrom: "2022", yearTo: "2032",
+      mileageFrom: "2000", fuelType: "Electric", transmission: "Automatic", page: "1",
+    });
+    // Every page request issued after the location was applied still carries the make and model
+    // selected before it. The unfiltered requests from loading the page are not part of this
+    // contract, because ensurePreferences may reload the document before any filter exists.
+    expect(requestedQueries.slice(requestsBeforeLocation).every(query => {
+      const params = new URLSearchParams(query);
+      return params.get("make") === "Tesla" && params.get("model") === "Model 3";
+    })).toBe(true);
+  });
+
+  test("the selected location persists across paging, sorting, and further filter changes", async ({ page }) => {
+    const allListings = Array.from({ length: 20 }, (_, index): ListingCard => {
+      const id = index + 1;
+      return {
+        id,
+        make: index < 16 ? "Tesla" : "BMW",
+        model: "Model 3",
+        trimOrVariant: "Base",
+        year: 2014 + id,
+        price: 20000 + id,
+        originalCurrencyCode: "USD",
+        mileage: id * 500,
+        fuelType: index < 8 ? "Electric" : "Petrol",
+        transmission: "Automatic",
+        location: index < 12 ? "Kyiv, Ukraine" : "Lviv, Ukraine",
+        imageUrl: null,
+        isNew: false,
+      };
+    });
+    const requestedQueries: string[] = [];
+    await mockFilterableListingsRoutes(page, allListings, requestedQueries);
+    const locationOptionRequests = trackLocationOptionRequests(page);
+
+    await gotoApp(page, "/listings", ".listings-page");
+    await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
+
+    const locationFilter = page.locator("#listings-location-filter");
+    const sortFilter = page.locator("#listings-sort-filter");
+    const pageIndicator = page.locator(".pagination-indicator");
+    await expect.poll(() => locationOptionRequests.length, "the listings page reads the locations options route").toBeGreaterThan(0);
+    const optionRequestsAfterLoad = locationOptionRequests.length;
+
+    const requestsBeforeLocation = requestedQueries.length;
+    await selectComboboxOption(page, locationFilter, "Kyiv, Ukraine");
+    await expect(page.locator(".listing-card")).toHaveCount(8);
+    await expect(pageIndicator).toHaveText("Page 1 of 2");
+    await page.getByRole("button", { name: "Next" }).click();
+    await expect(pageIndicator).toHaveText("Page 2 of 2");
+
+    await sortFilter.selectOption("year-desc");
+    await expect(pageIndicator).toHaveText("Page 1 of 2");
+    await expect(page.locator(".listing-card")).toHaveCount(8);
+
+    await page.locator("#listings-fuel-filter").selectOption("Petrol");
+    await expect(page.locator(".listing-card")).toHaveCount(4);
+    await expect(pageIndicator).toHaveText("Page 1 of 1");
+
+    // A make with no listing in the selected location is an ordinary empty page, not an error.
+    await selectComboboxOption(page, page.locator("#listings-make-filter"), "BMW");
+    await expect(page.locator(".browsing-feedback")).toContainText(/no results/i);
+    await expect(page.locator(".listing-card")).toHaveCount(0);
+
+    // Exclude page-load requests and include every interaction after selecting the location.
+    const queriesAfterLocation = requestedQueries.slice(requestsBeforeLocation);
+    expect(queriesAfterLocation.length).toBe(5);
+    expect(queriesAfterLocation.map(query => new URLSearchParams(query).get("page"))).toEqual(["1", "2", "1", "1", "1"]);
+    expect(queriesAfterLocation.every(query => new URLSearchParams(query).get("location") === "Kyiv, Ukraine")).toBe(true);
+    expect(queriesAfterLocation.at(-1)?.includes("fuelType=Petrol")).toBe(true);
+    await expect(locationFilter).toHaveValue("Kyiv, Ukraine");
+    await expect(sortFilter).toHaveValue("year-desc");
+    expect(locationOptionRequests.length, "filter changes must not re-read the options route").toBe(optionRequestsAfterLoad);
+
+    await selectComboboxOption(page, locationFilter, "All locations");
+    await expect(page.locator(".listing-card")).toHaveCount(4);
+    expect(new URLSearchParams(requestedQueries.at(-1)).has("location")).toBe(false);
+    expect(new URLSearchParams(requestedQueries.at(-1)).get("make")).toBe("BMW");
+    await expect(locationFilter).toHaveValue("");
+  });
+
+  test("390px location combobox keeps the active option visible, applies on Enter, and restores on Escape or Tab", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const allListings = Array.from({ length: 20 }, (_, index): ListingCard => {
+      const id = index + 1;
+      return {
+        id,
+        make: index % 2 === 0 ? "Tesla" : "BMW",
+        model: "Standard",
+        trimOrVariant: "Base",
+        year: 2020 + (index % 6),
+        price: 20000 + id,
+        originalCurrencyCode: "USD",
+        mileage: 1000 * id,
+        fuelType: "Petrol",
+        transmission: "Automatic",
+        location: `City ${id.toString().padStart(2, "0")}, Ukraine`,
+        imageUrl: null,
+        isNew: false,
+      };
+    });
+    const requestedQueries: string[] = [];
+    await mockFilterableListingsRoutes(page, allListings, requestedQueries);
+
+    await gotoApp(page, "/listings", ".listings-page");
+    await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
+
+    const locationFilter = page.locator("#listings-location-filter");
+    const requestsAfterLoad = requestedQueries.length;
+
+    await locationFilter.click();
+    await locationFilter.fill("City");
+    expect(requestedQueries.length, "typing only narrows the suggestion list").toBe(requestsAfterLoad);
+    await expect(page.locator("#listings-location-options [role='option']")).toHaveCount(20);
+
+    for (let index = 0; index < 16; index++) {
+      await locationFilter.press("ArrowDown");
+      await expectActiveOptionVisible(page, locationFilter, "#listings-location-options");
+    }
+
+    for (let index = 0; index < 6; index++) {
+      await locationFilter.press("ArrowUp");
+      await expectActiveOptionVisible(page, locationFilter, "#listings-location-options");
+    }
+
+    await locationFilter.press("Escape");
+    await expect(page.locator("#listings-location-options")).toHaveCount(0);
+    await expect(locationFilter).toHaveAttribute("aria-expanded", "false");
+    await expect(locationFilter).toHaveValue("");
+    expect(requestedQueries.length).toBe(requestsAfterLoad);
+
+    // ArrowUp with the popup closed opens it on the last option, like make/model.
+    await locationFilter.press("ArrowUp");
+    await expect(page.locator("#listings-location-options")).toHaveCount(1);
+    await expect(locationFilter).toHaveAttribute("aria-expanded", "true");
+    await expectLastOptionHighlightedAndVisible(page, locationFilter, "#listings-location-options", "listings-location-option-");
+    await locationFilter.press("Escape");
+    await expect(page.locator("#listings-location-options")).toHaveCount(0);
+
+    await selectComboboxOption(page, locationFilter, "City 18, Ukraine");
+    await expect(page.locator(".listing-card")).toHaveCount(1);
+    await expect(page.locator(".make-label")).toHaveText("BMW");
+    expect(requestedQueries.at(-1)?.includes("location=City+18%2C+Ukraine")).toBe(true);
+
+    const requestsAfterSelect = requestedQueries.length;
+    await locationFilter.click();
+    await locationFilter.fill("City 0");
+    await locationFilter.press("Tab");
+    await expect(page.locator("#listings-location-options")).toHaveCount(0);
+    await expect(locationFilter).toHaveValue("City 18, Ukraine");
+    expect(requestedQueries.length).toBe(requestsAfterSelect);
+    await expect(page.locator("#listings-year-from")).toBeFocused();
+  });
+
+  test("an empty options response keeps the All entry, reports no locations, and a redundant clear sends no request", async ({ page }) => {
+    const allListings: ListingCard[] = [
+      { id: 1, make: "Tesla", model: "Model 3", trimOrVariant: "Base", year: 2023, price: 40000, originalCurrencyCode: "USD", mileage: 12000, fuelType: "Electric", transmission: "Automatic", location: null, imageUrl: null, isNew: false },
+      { id: 2, make: "BMW", model: "X5", trimOrVariant: "Base", year: 2022, price: 50000, originalCurrencyCode: "USD", mileage: 20000, fuelType: "Petrol", transmission: "Automatic", location: null, imageUrl: null, isNew: false },
+    ];
+    const requestedPages: URLSearchParams[] = [];
+
+    await page.route("**/api/listings/makes", route => route.fulfill({ json: createMakeOptions(allListings) }));
+    await page.route("**/api/listings/models*", async route => routeModelOptions(route, allListings));
+    await page.route("**/api/listings/locations", route => route.fulfill({ json: [] }));
+    await page.route("**/api/listings/page*", async route => {
+      requestedPages.push(new URL(route.request().url()).searchParams);
+      await route.fulfill({ json: createPagedResponse(allListings, 1, PAGE_SIZE) });
+    });
+
+    await gotoApp(page, "/listings", ".listings-page");
+    await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
+
+    const locationFilter = page.locator("#listings-location-filter");
+    await expect(locationFilter).toBeEnabled();
+    await expect(page.locator(".location-options-status")).toHaveText("No locations available");
+    await expect(page.locator(".location-options-error")).toHaveCount(0);
+
+    await locationFilter.click();
+    await expect(page.locator("#listings-location-options [role='option']")).toHaveText(["All locations"]);
+    const requestsAfterLoad = requestedPages.length;
+
+    await locationFilter.fill("zzz");
+    await expect(page.locator("#listings-location-options .filter-option-empty")).toHaveText("No results found");
+    expect(requestedPages.length).toBe(requestsAfterLoad);
+
+    await locationFilter.press("Escape");
+    await expect(locationFilter).toHaveValue("");
+    await selectComboboxOption(page, locationFilter, "All locations");
+    expect(requestedPages.length, "clearing an already unset location must not refetch").toBe(requestsAfterLoad);
+  });
+
+  test("location options load even when the listings request fails", async ({ page }) => {
+    let failedListingsRequests = 0;
+    await page.route("**/api/listings/locations", route => route.fulfill({ json: ["Kyiv, Ukraine"] }));
+    await page.route("**/api/listings/page*", route => {
+      failedListingsRequests++;
+      return route.fulfill({ status: 502, json: PROBLEM_DETAILS });
+    });
+
+    await gotoApp(page, "/listings", ".listings-page");
+    await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
+
+    await expect.poll(() => failedListingsRequests).toBeGreaterThan(0);
+    const locationFilter = page.locator("#listings-location-filter");
+    await expect(locationFilter).toBeEnabled();
+    await locationFilter.click();
+    await expect(page.locator("#listings-location-options [role='option']")).toHaveText([
+      "All locations", "Kyiv, Ukraine",
+    ]);
+  });
+
+  test("location options failure is visible and retryable without refetching the listings page", async ({ page }) => {
+    const allListings: ListingCard[] = [
+      { id: 1, make: "Tesla", model: "Model 3", trimOrVariant: "Base", year: 2024, price: 45000, originalCurrencyCode: "USD", mileage: 12000, fuelType: "Electric", transmission: "Automatic", location: "Kyiv, Ukraine", imageUrl: null, isNew: true },
+      { id: 2, make: "BMW", model: "X5", trimOrVariant: "Base", year: 2023, price: 62000, originalCurrencyCode: "USD", mileage: 25000, fuelType: "Petrol", transmission: "Automatic", location: "Lviv, Ukraine", imageUrl: null, isNew: false },
+      { id: 3, make: "Audi", model: "Q5", trimOrVariant: "Base", year: 2022, price: 43000, originalCurrencyCode: "USD", mileage: 41000, fuelType: "Diesel", transmission: "Automatic", location: "Odesa, Ukraine", imageUrl: null, isNew: false },
+    ];
+    // The options route stays failing until the test performs the manual retry, so a page reload
+    // cannot accidentally produce a successful options read.
+    let failLocationOptions = true;
+    let locationAttempts = 0;
+    let listingsRequests = 0;
+
+    await page.route("**/api/listings/makes", route => route.fulfill({ json: createMakeOptions(allListings) }));
+    await page.route("**/api/listings/models*", async route => routeModelOptions(route, allListings));
+    await page.route("**/api/listings/locations", async route => {
+      locationAttempts++;
+      if (failLocationOptions) {
+        await route.fulfill({ status: 502, json: PROBLEM_DETAILS });
+        return;
+      }
+
+      await route.fulfill({ json: createLocationOptions(allListings) });
+    });
+    await page.route("**/api/listings/page*", async route => {
+      listingsRequests++;
+      const url = new URL(route.request().url());
+      const location = normalizeFilter(url.searchParams.get("location"));
+      const pageNumber = Number(url.searchParams.get("page") ?? "1");
+      await route.fulfill({ json: createPagedResponse(selectByLocation(allListings, location), pageNumber, PAGE_SIZE) });
+    });
+
+    await gotoApp(page, "/listings", ".listings-page");
+    await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
+
+    const locationFilter = page.locator("#listings-location-filter");
+    const errorBox = page.locator(".location-options-error");
+    await expect(errorBox).toContainText(/unable to load location options/i);
+    await expect(errorBox.getByRole("button")).toHaveText(/try again/i);
+    await expect(locationFilter).toBeDisabled();
+    await expect(page.locator(".listing-card")).toHaveCount(3);
+    // ensurePreferences may reload the document, so request counts are measured from this settled
+    // point instead of assuming how many requests the page load itself issued.
+    const attemptsAfterLoad = locationAttempts;
+    const listingsRequestsAfterLoad = listingsRequests;
+    expect(attemptsAfterLoad, "the page reads the location options route and reports the failure").toBeGreaterThan(0);
+
+    failLocationOptions = false;
+    await errorBox.getByRole("button").click();
+    await expect(errorBox).toHaveCount(0);
+    await expect(locationFilter).toBeEnabled();
+    expect(locationAttempts, "the manual retry reads the options route once more").toBe(attemptsAfterLoad + 1);
+    expect(listingsRequests, "retrying options must not refetch the listings page").toBe(listingsRequestsAfterLoad);
+
+    await locationFilter.click();
+    await expect(page.locator("#listings-location-options [role='option']")).toHaveText([
+      "All locations", "Kyiv, Ukraine", "Lviv, Ukraine", "Odesa, Ukraine",
+    ]);
+    await optionButton(page, "#listings-location-options", "Odesa, Ukraine").click();
+    await expect(locationFilter).toHaveValue("Odesa, Ukraine");
+    await expect(page.locator("#listings-location-options")).toHaveCount(0);
+    await expect(page.locator(".listing-card")).toHaveCount(1);
+    expect(listingsRequests, "selecting a location fetches exactly one page").toBe(listingsRequestsAfterLoad + 1);
+    expect(locationAttempts, "a location change must not re-read the options route").toBe(attemptsAfterLoad + 1);
+  });
+
+  test("location control labels are localized while stored location names stay unchanged for EN, UK, and RU at 390px and 1440px", async ({ page }) => {
+    const allListings: ListingCard[] = [
+      { id: 1, make: "Tesla", model: "Model 3", trimOrVariant: "Long Range", year: 2024, price: 45000, originalCurrencyCode: "USD", mileage: 12000, fuelType: "Electric", transmission: "Automatic", location: "Kyiv, Ukraine", imageUrl: "/images/vehicles/tesla-model-3.svg", isNew: true },
+      { id: 2, make: "BMW", model: "X5", trimOrVariant: "xDrive40i", year: 2023, price: 62000, originalCurrencyCode: "USD", mileage: 25000, fuelType: "Petrol", transmission: "Automatic", location: "Lviv, Ukraine", imageUrl: "/images/vehicles/bmw-x5.svg", isNew: false },
+      { id: 3, make: "Audi", model: "Q5", trimOrVariant: "S line", year: 2022, price: 43000, originalCurrencyCode: "USD", mileage: 41000, fuelType: "Diesel", transmission: "Automatic", location: "Straßenfahrzeug-Stadt, Ukraine", imageUrl: "/images/vehicles/default.svg", isNew: false },
+    ];
+    await mockFilterableListingsRoutes(page, allListings, []);
+
+    const locales = [
+      { label: "en", preferences: DEFAULT_PREFERENCES, name: "Location", allLocations: "All locations" },
+      { label: "uk", preferences: { Language: "uk", RegionalFormat: "uk-UA", CurrencyCode: "UAH" }, name: "Локація", allLocations: "Усі локації" },
+      { label: "ru", preferences: { Language: "ru", RegionalFormat: "ru-RU", CurrencyCode: "UAH" }, name: "Локация", allLocations: "Все локации" },
+    ];
+
+    for (const locale of locales) {
+      for (const viewportSize of [{ width: 390, height: 844 }, { width: 1440, height: 900 }]) {
+        await page.setViewportSize(viewportSize);
+        await gotoApp(page, "/listings", ".listings-page");
+        await seedPreferences(page, locale.preferences, ".listings-page");
+
+        const locationFilter = page.locator("#listings-location-filter");
+        await expect(locationFilter).toBeVisible();
+        await expect(locationFilter).toHaveAccessibleName(locale.name);
+        await expect(locationFilter).toHaveAttribute("placeholder", locale.allLocations);
+
+        await locationFilter.click();
+        await expect(locationFilter).toHaveAttribute("aria-expanded", "true");
+        // Only the All/Clear entry is localized; the stored labels are rendered verbatim.
+        await expect(page.locator("#listings-location-options [role='option']")).toHaveText([
+          locale.allLocations,
+          "Kyiv, Ukraine",
+          "Lviv, Ukraine",
+          "Straßenfahrzeug-Stadt, Ukraine",
+        ]);
+        await locationFilter.press("Escape");
+        await expect(page.locator("#listings-location-options")).toHaveCount(0);
+
+        const horizontalOverflow = await page.evaluate(
+          () => Math.max(0, document.documentElement.scrollWidth - window.innerWidth));
+        expect(horizontalOverflow, `location horizontal overflow for ${locale.label} at ${viewportSize.width}px`).toBe(0);
+
+        const bounds = await locationFilter.boundingBox();
+        expect(bounds, `location bounds for ${locale.label} at ${viewportSize.width}px`).not.toBeNull();
+        expect(bounds!.x, `location x for ${locale.label} at ${viewportSize.width}px`).toBeGreaterThanOrEqual(0);
+        expect(Math.ceil(bounds!.x + bounds!.width), `location right edge for ${locale.label} at ${viewportSize.width}px`)
+          .toBeLessThanOrEqual(viewportSize.width);
+        expect(bounds!.y, `location y for ${locale.label} at ${viewportSize.width}px`).toBeGreaterThanOrEqual(0);
+        expect(Math.ceil(bounds!.y + bounds!.height), `location bottom edge for ${locale.label} at ${viewportSize.width}px`)
+          .toBeLessThanOrEqual(viewportSize.height);
+        expect(bounds!.width, `location width for ${locale.label}`).toBeGreaterThanOrEqual(100);
+
+        // The location control joins the existing compact filter row, so its size is validated as
+        // consistency with the pre-existing make control rather than an absolute pixel target.
+        const makeBounds = await page.locator("#listings-make-filter").boundingBox();
+        expect(makeBounds, `make bounds for ${locale.label} at ${viewportSize.width}px`).not.toBeNull();
+        expect(Math.abs(bounds!.height - makeBounds!.height),
+          `location height must match the make control for ${locale.label} at ${viewportSize.width}px`).toBeLessThanOrEqual(1);
+        expect(Math.abs(bounds!.width - makeBounds!.width),
+          `location width must match the make control for ${locale.label} at ${viewportSize.width}px`).toBeLessThanOrEqual(1);
+      }
+    }
+  });
+
+  test("location status and retry messages are localized for EN, UK, and RU", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const allListings: ListingCard[] = [
+      { id: 1, make: "Tesla", model: "Model 3", trimOrVariant: "Base", year: 2024, price: 45000, originalCurrencyCode: "USD", mileage: 12000, fuelType: "Electric", transmission: "Automatic", location: "Kyiv, Ukraine", imageUrl: null, isNew: true },
+      { id: 2, make: "BMW", model: "X5", trimOrVariant: "Base", year: 2023, price: 62000, originalCurrencyCode: "USD", mileage: 25000, fuelType: "Petrol", transmission: "Automatic", location: "Lviv, Ukraine", imageUrl: null, isNew: false },
+    ];
+    let optionsMode: "fail" | "empty" | "ok" = "fail";
+    let listingsRequests = 0;
+
+    await page.route("**/api/listings/makes", route => route.fulfill({ json: createMakeOptions(allListings) }));
+    await page.route("**/api/listings/models*", async route => routeModelOptions(route, allListings));
+    await page.route("**/api/listings/page*", async route => {
+      listingsRequests++;
+      const url = new URL(route.request().url());
+      const location = normalizeFilter(url.searchParams.get("location"));
+      await route.fulfill({ json: createPagedResponse(selectByLocation(allListings, location), 1, PAGE_SIZE) });
+    });
+    await page.route("**/api/listings/locations", async route => {
+      if (optionsMode === "fail") {
+        await route.fulfill({ status: 502, json: PROBLEM_DETAILS });
+        return;
+      }
+
+      await route.fulfill({ json: optionsMode === "empty" ? [] : createLocationOptions(allListings) });
+    });
+
+    const locales = [
+      {
+        label: "en", preferences: DEFAULT_PREFERENCES, name: "Location",
+        error: "Unable to load location options", retry: "Try again", empty: "No locations available",
+      },
+      {
+        label: "uk", preferences: { Language: "uk", RegionalFormat: "uk-UA", CurrencyCode: "UAH" }, name: "Локація",
+        error: "Не вдалося завантажити локації", retry: "Спробувати ще раз", empty: "Немає доступних локацій",
+      },
+      {
+        label: "ru", preferences: { Language: "ru", RegionalFormat: "ru-RU", CurrencyCode: "UAH" }, name: "Локация",
+        error: "Не удалось загрузить локации", retry: "Попробовать снова", empty: "Нет доступных локаций",
+      },
+    ];
+
+    for (const locale of locales) {
+      // Every locale starts with a failing options route and stays in fail mode until the test
+      // presses the retry button, so the previous locale's mode cannot leak into this iteration.
+      optionsMode = "fail";
+      await gotoApp(page, "/listings", ".listings-page");
+      await seedPreferences(page, locale.preferences, ".listings-page");
+
+      const locationFilter = page.locator("#listings-location-filter");
+      const errorBox = page.locator(".location-options-error");
+      await expect(errorBox, `${locale.label} location error text`).toContainText(locale.error);
+      await expect(errorBox.getByRole("button")).toHaveText(locale.retry);
+      await expect(locationFilter).toBeDisabled();
+      await expect(page.locator(".listing-card")).toHaveCount(2);
+      // seedPreferences reloads the document, so listings requests are measured from this settled
+      // point instead of assuming an absolute number of page requests.
+      const listingsRequestsAfterLoad = listingsRequests;
+
+      optionsMode = "ok";
+      await errorBox.getByRole("button").click();
+      await expect(errorBox).toHaveCount(0);
+      await expect(locationFilter).toBeEnabled();
+      await expect(locationFilter).toHaveAccessibleName(locale.name);
+      expect(listingsRequests, `${locale.label} retrying the options request must not refetch listings`)
+        .toBe(listingsRequestsAfterLoad);
+
+      // A separate reload of the same locale then answers the options route with no locations.
+      optionsMode = "empty";
+      await gotoApp(page, "/listings", ".listings-page");
+      await expect(page.locator(".location-options-status")).toHaveText(locale.empty);
+      await expect(page.locator(".location-options-error")).toHaveCount(0);
+      await expect(page.locator(".listing-card")).toHaveCount(2);
+    }
   });
 });

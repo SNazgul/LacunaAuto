@@ -336,6 +336,159 @@ public sealed class ListingsClientTests
     }
 
     [Fact]
+    public async Task GetListingLocations_ShouldRequestLocationsRouteAndNormalizeDistinctValues()
+    {
+        using var http = CreateHttpClient(request =>
+        {
+            Assert.Equal("/api/listings/locations", request.RequestUri!.AbsolutePath);
+            Assert.Equal(string.Empty, request.RequestUri.Query);
+            return JsonResponse("""["Lviv, Ukraine", "KYIV, Ukraine", "Kyiv, ukraine", "Auto%_Group", ""]""");
+        });
+        var service = new ListingsClient(http);
+
+        var locations = await service.GetListingLocationsAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(["Auto%_Group", "KYIV, Ukraine", "Lviv, Ukraine"], locations);
+    }
+
+    [Fact]
+    public async Task GetListingLocations_ShouldRejectNullPayload()
+    {
+        using var http = CreateHttpClient(_ => JsonResponse("null"));
+        await Assert.ThrowsAsync<JsonException>(() =>
+            new ListingsClient(http).GetListingLocationsAsync(TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task GetListingLocations_ShouldPropagateProxyError()
+    {
+        using var http = CreateHttpClient(_ => new HttpResponseMessage(HttpStatusCode.BadGateway));
+        await Assert.ThrowsAsync<HttpRequestException>(() =>
+            new ListingsClient(http).GetListingLocationsAsync(TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task GetListingsPage_ShouldForwardLocationWithEveryOtherFilter()
+    {
+        using var http = CreateHttpClient(request =>
+        {
+            Assert.Equal("/api/listings/page", request.RequestUri!.AbsolutePath);
+            Assert.Equal("?make=Tesla&model=Model%203&yearFrom=2022&yearTo=2023&sort=year-desc&fuelType=Electric&transmission=Automatic&page=2&pageSize=1&mileageFrom=10000&mileageTo=15000&location=Kyiv%2C%20Ukraine", request.RequestUri.Query);
+            return JsonResponse("""{"items":[],"page":2,"pageSize":1,"totalCount":2,"totalPages":2}""");
+        });
+
+        var page = await new ListingsClient(http).GetListingsPageAsync(
+            "Tesla", "Model 3", "year-desc", 2022, 2023, "Electric", "Automatic", 2, 1, 10000, 15000,
+            "Kyiv, Ukraine", TestContext.Current.CancellationToken);
+        Assert.Equal(2, page.TotalCount);
+    }
+
+    [Theory]
+    [InlineData("Kyiv, Ukraine", "?page=1&pageSize=8&location=Kyiv%2C%20Ukraine")]
+    [InlineData("  Kyiv, Ukraine  ", "?page=1&pageSize=8&location=Kyiv%2C%20Ukraine")]
+    [InlineData("Auto%_Group\\x", "?page=1&pageSize=8&location=Auto%25_Group%5Cx")]
+    [InlineData("Lviv, Ukraine", "?page=1&pageSize=8&location=Lviv%2C%20Ukraine")]
+    public async Task GetListingsPage_ShouldTrimAndEncodeTheLocationQuery(string location, string expectedQuery)
+    {
+        using var http = CreateHttpClient(request =>
+        {
+            Assert.Equal("/api/listings/page", request.RequestUri!.AbsolutePath);
+            Assert.Equal(expectedQuery, request.RequestUri.Query);
+            return JsonResponse("""{"items":[],"page":1,"pageSize":8,"totalCount":0,"totalPages":0}""");
+        });
+
+        var page = await new ListingsClient(http).GetListingsPageAsync(
+            null, null, null, null, null, null, null, 1, 8, null, null, location,
+            TestContext.Current.CancellationToken);
+        Assert.Empty(page.Items);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task GetListingsPage_ShouldOmitBlankLocationQuery(string location)
+    {
+        using var http = CreateHttpClient(request =>
+        {
+            Assert.Equal("/api/listings/page", request.RequestUri!.AbsolutePath);
+            Assert.Equal("?make=Tesla&sort=year-desc&page=2&pageSize=8", request.RequestUri.Query);
+            return JsonResponse("""{"items":[],"page":2,"pageSize":8,"totalCount":0,"totalPages":0}""");
+        });
+
+        var page = await new ListingsClient(http).GetListingsPageAsync(
+            "Tesla", null, "year-desc", null, null, null, null, 2, 8, null, null, location,
+            TestContext.Current.CancellationToken);
+        Assert.Empty(page.Items);
+    }
+
+    [Fact]
+    public async Task GetListingsPage_ShouldKeepLocationOnEveryRequestedPage()
+    {
+        var queries = new List<string>();
+        using var http = CreateHttpClient(request =>
+        {
+            queries.Add(request.RequestUri!.Query);
+            return JsonResponse($$"""
+                {
+                  "items": [{{_cardJson}}],
+                  "page": {{queries.Count}},
+                  "pageSize": 1,
+                  "totalCount": 2,
+                  "totalPages": 2
+                }
+                """);
+        });
+        var service = new ListingsClient(http);
+
+        for (var pageNumber = 1; pageNumber <= 2; pageNumber++)
+        {
+            var page = await service.GetListingsPageAsync(
+                null, null, "year-asc", 2022, 2024, null, null, pageNumber, 1, null, null, "Kyiv, Ukraine",
+                TestContext.Current.CancellationToken);
+            Assert.Equal(8, Assert.Single(page.Items).Id);
+        }
+
+        Assert.Equal(2, queries.Count);
+        Assert.All(queries, query => Assert.Contains("location=Kyiv%2C%20Ukraine", query));
+        Assert.Contains("page=1&pageSize=1", queries[0]);
+        Assert.Contains("page=2&pageSize=1", queries[1]);
+    }
+
+    [Fact]
+    public async Task GetListingsPage_WithoutLocationOverload_ShouldNotAppendLocationQuery()
+    {
+        using var http = CreateHttpClient(request =>
+        {
+            Assert.Equal("/api/listings/page", request.RequestUri!.AbsolutePath);
+            Assert.Equal("?make=Tesla&page=1&pageSize=8", request.RequestUri.Query);
+            return JsonResponse("""{"items":[],"page":1,"pageSize":8,"totalCount":0,"totalPages":0}""");
+        });
+
+        var page = await new ListingsClient(http).GetListingsPageAsync(
+            "Tesla", null, null, null, null, null, null, 1, 8, null, null,
+            TestContext.Current.CancellationToken);
+        Assert.Empty(page.Items);
+    }
+
+    [Fact]
+    public async Task GetListingsPage_ShouldSurfaceBadRequestFromProxyWhenLocationIsRejected()
+    {
+        using var http = CreateHttpClient(request =>
+        {
+            Assert.Contains("location=NotARealLocation", request.RequestUri!.Query);
+            return new HttpResponseMessage(HttpStatusCode.BadRequest)
+            {
+                Content = new StringContent("""{"title":"Invalid listings filters.","traceId":"trace"}""", Encoding.UTF8, "application/problem+json")
+            };
+        });
+
+        var exception = await Assert.ThrowsAsync<HttpRequestException>(() =>
+            new ListingsClient(http).GetListingsPageAsync(
+                null, null, null, null, null, "Unknown", null, 1, 8, null, null, "NotARealLocation",
+                TestContext.Current.CancellationToken));
+        Assert.Equal(HttpStatusCode.BadRequest, exception.StatusCode);
+    }
+
+    [Fact]
     public async Task GetListingModels_ShouldRequestMakeScopedRouteAndNormalizeDistinctValues()
     {
         using var http = CreateHttpClient(request =>

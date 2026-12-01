@@ -1,0 +1,182 @@
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using LacunaAuto.Web.Endpoints;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+
+namespace LacunaAuto.UI.Shared.Tests;
+
+// Exercises the Web proxy contract that the browser ListingsClient talks to:
+// upstream route composition, content passthrough, API 400 passthrough, and 502 fallback.
+public sealed class ListingsProxyEndpointTests
+{
+    [Fact]
+    public async Task LocationsRoute_ShouldForwardToTheApiLocationsPathAndPassTheBodyThrough()
+    {
+        await using var fixture = await StartProxyAsync(_ => JsonResponse("""["Kyiv, Ukraine","Lviv, Ukraine"]"""));
+
+        using var response = await fixture.Client.GetAsync("/api/listings/locations", TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("application/json", response.Content.Headers.ContentType?.MediaType);
+        Assert.Equal(["/api/listings/locations"], fixture.Upstream.RequestTargets);
+        using var payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+        Assert.Equal(2, payload.RootElement.GetArrayLength());
+        Assert.Equal("Kyiv, Ukraine", payload.RootElement[0].GetString());
+    }
+
+    [Fact]
+    public async Task LocationsRoute_ShouldNotShadowTheListingIdRoute()
+    {
+        await using var fixture = await StartProxyAsync(_ => JsonResponse("""{"id":123}"""));
+
+        using var response = await fixture.Client.GetAsync("/api/listings/123", TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(["/api/listings/123"], fixture.Upstream.RequestTargets);
+    }
+
+    [Fact]
+    public async Task PageRoute_ShouldForwardLocationTogetherWithEveryExistingParameter()
+    {
+        await using var fixture = await StartProxyAsync(_ => JsonResponse("""{"items":[],"page":2,"pageSize":8,"totalCount":0,"totalPages":0}"""));
+
+        using var response = await fixture.Client.GetAsync(
+            "/api/listings/page?make=Tesla&model=Model%203&yearFrom=2022&yearTo=2023&sort=year-desc" +
+                "&fuelType=Electric&transmission=Automatic&page=2&pageSize=8&mileageFrom=10000&mileageTo=15000" +
+                "&location=Kyiv%2C%20Ukraine",
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(
+            "/api/listings/page?make=Tesla&model=Model%203&yearFrom=2022&yearTo=2023&sort=year-desc" +
+                "&fuelType=Electric&transmission=Automatic&page=2&pageSize=8&mileageFrom=10000&mileageTo=15000" +
+                "&location=Kyiv%2C%20Ukraine",
+            Assert.Single(fixture.Upstream.RequestTargets));
+    }
+
+    [Theory]
+    [InlineData("&location=")]
+    [InlineData("&location=%20%20")]
+    public async Task PageRoute_ShouldNotForwardBlankLocation(string querySuffix)
+    {
+        await using var fixture = await StartProxyAsync(_ => JsonResponse("""{"items":[],"page":1,"pageSize":8,"totalCount":0,"totalPages":0}"""));
+
+        using var response = await fixture.Client.GetAsync(
+            $"/api/listings/page?make=Tesla&sort=year-desc&page=1&pageSize=8{querySuffix}",
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("/api/listings/page?make=Tesla&sort=year-desc&page=1&pageSize=8", Assert.Single(fixture.Upstream.RequestTargets));
+    }
+
+    [Fact]
+    public async Task PageRoute_ShouldPassApiBadRequestThroughWhenTheApiRejectsTheCombination()
+    {
+        await using var fixture = await StartProxyAsync(_ => new HttpResponseMessage(HttpStatusCode.BadRequest)
+        {
+            Content = new StringContent(
+                """{"title":"Invalid listings filters.","detail":"Query parameter 'fuelType' is unsupported.","traceId":"api-trace"}""",
+                Encoding.UTF8,
+                "application/problem+json")
+        });
+
+        using var response = await fixture.Client.GetAsync(
+            "/api/listings/page?fuelType=Unknown&location=Kyiv%2C%20Ukraine&page=1&pageSize=8",
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        using var payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+        Assert.Equal("Invalid listings filters.", payload.RootElement.GetProperty("title").GetString());
+        Assert.Equal("api-trace", payload.RootElement.GetProperty("traceId").GetString());
+    }
+
+    [Fact]
+    public async Task LocationsRoute_ShouldReturnBadGatewayWhenTheApiFails()
+    {
+        await using var fixture = await StartProxyAsync(_ => new HttpResponseMessage(HttpStatusCode.InternalServerError)
+        {
+            Content = new StringContent("{}", Encoding.UTF8, "application/json")
+        });
+
+        using var response = await fixture.Client.GetAsync("/api/listings/locations", TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.BadGateway, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        using var payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+        Assert.Equal("Listings are temporarily unavailable.", payload.RootElement.GetProperty("title").GetString());
+    }
+
+    [Fact]
+    public async Task LocationsRoute_ShouldReturnBadGatewayWhenTheApiIsUnavailable()
+    {
+        await using var fixture = await StartProxyAsync(_ => throw new HttpRequestException("The API is unavailable."));
+
+        using var response = await fixture.Client.GetAsync("/api/listings/locations", TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.BadGateway, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+    }
+
+    private static HttpResponseMessage JsonResponse(string json)
+    {
+        return new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(json, Encoding.UTF8, "application/json")
+        };
+    }
+
+    private static async Task<ProxyFixture> StartProxyAsync(Func<string, HttpResponseMessage> upstreamResponseFactory)
+    {
+        var upstreamHandler = new UpstreamHandler(upstreamResponseFactory);
+        var builder = WebApplication.CreateBuilder([]);
+        builder.Logging.ClearProviders();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Services.AddHttpClient("ListingsApi", client => client.BaseAddress = new Uri("http://127.0.0.1:5133/"))
+            .ConfigurePrimaryHttpMessageHandler(() => upstreamHandler);
+
+        var proxy = builder.Build();
+        proxy.MapListingsProxyEndpoints();
+        await proxy.StartAsync(TestContext.Current.CancellationToken);
+
+        return new ProxyFixture(proxy, new HttpClient { BaseAddress = new Uri(proxy.Urls.First()) }, upstreamHandler);
+    }
+
+    private sealed class UpstreamHandler(Func<string, HttpResponseMessage> upstreamResponseFactory) : HttpMessageHandler
+    {
+        private readonly Func<string, HttpResponseMessage> _upstreamResponseFactory = upstreamResponseFactory;
+
+        public List<string> RequestTargets { get; } = [];
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var target = request.RequestUri!.PathAndQuery;
+            RequestTargets.Add(target);
+            return Task.FromResult(_upstreamResponseFactory(target));
+        }
+    }
+
+    private sealed class ProxyFixture(
+        WebApplication proxy,
+        HttpClient client,
+        UpstreamHandler upstream) : IAsyncDisposable
+    {
+        private readonly WebApplication _proxy = proxy;
+        private readonly HttpClient _client = client;
+
+        public HttpClient Client => _client;
+
+        public UpstreamHandler Upstream => upstream;
+
+        public async ValueTask DisposeAsync()
+        {
+            _client.Dispose();
+            await _proxy.StopAsync();
+            await _proxy.DisposeAsync();
+        }
+    }
+}

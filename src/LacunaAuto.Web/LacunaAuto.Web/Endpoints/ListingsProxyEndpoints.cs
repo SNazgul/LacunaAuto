@@ -12,12 +12,14 @@ public static class ListingsProxyEndpoints
     {
         endpoints.MapGet("/api/listings", (string? make, string? sort, IHttpClientFactory clients, HttpContext context, ILoggerFactory logs) =>
             ForwardAsync(BuildListingsRoute(make, sort), "api/listings", clients, context, logs, allowBadRequestPassthrough: false));
-        endpoints.MapGet("/api/listings/page", (string? make, string? model, string? yearFrom, string? yearTo, string? sort, string? fuelType, string? transmission, string? page, string? pageSize, string? mileageFrom, string? mileageTo, IHttpClientFactory clients, HttpContext context, ILoggerFactory logs) =>
-            ForwardAsync(BuildListingsPageRoute(make, model, yearFrom, yearTo, sort, fuelType, transmission, page, pageSize, mileageFrom, mileageTo), "api/listings/page", clients, context, logs, allowBadRequestPassthrough: true));
+        endpoints.MapGet("/api/listings/page", (string? make, string? model, string? yearFrom, string? yearTo, string? sort, string? fuelType, string? transmission, string? location, string? page, string? pageSize, string? mileageFrom, string? mileageTo, IHttpClientFactory clients, HttpContext context, ILoggerFactory logs) =>
+            ForwardAsync(BuildListingsPageRoute(make, model, yearFrom, yearTo, sort, fuelType, transmission, location, page, pageSize, mileageFrom, mileageTo), "api/listings/page", clients, context, logs, allowBadRequestPassthrough: true));
         endpoints.MapGet("/api/listings/makes", (IHttpClientFactory clients, HttpContext context, ILoggerFactory logs) =>
             ForwardAsync("api/listings/makes", "api/listings/makes", clients, context, logs, allowBadRequestPassthrough: false));
         endpoints.MapGet("/api/listings/models", (string? make, IHttpClientFactory clients, HttpContext context, ILoggerFactory logs) =>
             ForwardAsync(BuildListingsModelsRoute(make), "api/listings/models", clients, context, logs, allowBadRequestPassthrough: true));
+        endpoints.MapGet("/api/listings/locations", (IHttpClientFactory clients, HttpContext context, ILoggerFactory logs) =>
+            ForwardAsync("api/listings/locations", "api/listings/locations", clients, context, logs, allowBadRequestPassthrough: false));
         endpoints.MapGet("/api/listings/{id:int}", (int id, IHttpClientFactory clients, HttpContext context, ILoggerFactory logs) =>
             ForwardAsync($"api/listings/{id}", $"api/listings/{id}", clients, context, logs, allowBadRequestPassthrough: false));
         return endpoints;
@@ -99,12 +101,13 @@ public static class ListingsProxyEndpoints
         string? sort,
         string? fuelType,
         string? transmission,
+        string? location,
         string? page,
         string? pageSize,
         string? mileageFrom,
         string? mileageTo)
     {
-        var queryValues = new List<string>(11);
+        var queryValues = new List<string>(12);
         if (!string.IsNullOrWhiteSpace(make))
         {
             queryValues.Add($"make={Uri.EscapeDataString(make.Trim())}");
@@ -130,6 +133,7 @@ public static class ListingsProxyEndpoints
         AppendRawQueryValue(queryValues, "pageSize", pageSize);
         AppendRawQueryValue(queryValues, "mileageFrom", mileageFrom);
         AppendRawQueryValue(queryValues, "mileageTo", mileageTo);
+        AppendRawQueryValue(queryValues, "location", location);
 
         return queryValues.Count == 0
             ? "api/listings/page"

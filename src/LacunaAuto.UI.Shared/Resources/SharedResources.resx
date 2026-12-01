@@ -124,6 +124,12 @@
   <data name="AllModels" xml:space="preserve">
     <value>All models</value>
   </data>
+  <data name="Location" xml:space="preserve">
+    <value>Location</value>
+  </data>
+  <data name="AllLocations" xml:space="preserve">
+    <value>All locations</value>
+  </data>
   <data name="AllFuelTypes" xml:space="preserve">
     <value>All fuels</value>
   </data>
@@ -162,6 +168,9 @@
   <!-- Empty and Error States -->
   <data name="NoResultsFound" xml:space="preserve">
     <value>No results found</value>
+  </data>
+  <data name="NoLocationsAvailable" xml:space="preserve">
+    <value>No locations available</value>
   </data>
   <data name="ClearFilters" xml:space="preserve">
     <value>Clear filters</value>
@@ -227,6 +236,9 @@
   </data>
   <data name="ErrorLoadingModels" xml:space="preserve">
     <value>Unable to load model options</value>
+  </data>
+  <data name="ErrorLoadingLocations" xml:space="preserve">
+    <value>Unable to load location options</value>
   </data>
   <!-- Listings year range -->
   <data name="ModelYears" xml:space="preserve">

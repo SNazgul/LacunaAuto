@@ -24,6 +24,7 @@ for (const path of ["/", "/listings"]) {
       await page.route("**/api/listings", route => route.fulfill({ json: [listing] }));
     } else {
       await page.route("**/api/listings/makes", route => route.fulfill({ json: ["API Motors"] }));
+      await page.route("**/api/listings/locations", route => route.fulfill({ json: [listing.location] }));
       await page.route("**/api/listings/page*", route => route.fulfill({ json: paged([listing]) }));
     }
 
@@ -51,6 +52,7 @@ for (const path of ["/", "/listings"]) {
       });
     } else {
       await page.route("**/api/listings/makes", route => route.fulfill({ json: [] }));
+      await page.route("**/api/listings/locations", route => route.fulfill({ json: [] }));
       await page.route("**/api/listings/page*", async route => {
         await gate;
         await route.fulfill({ json: paged([]) });
@@ -79,6 +81,7 @@ for (const path of ["/", "/listings"]) {
       });
     } else {
       await page.route("**/api/listings/makes", route => route.fulfill({ json: ["API Motors"] }));
+      await page.route("**/api/listings/locations", route => route.fulfill({ json: [listing.location] }));
       await page.route("**/api/listings/page*", route => {
         attempts++;
         return route.fulfill(attempts === 1 ? { status: 503, json: {} } : { json: paged([listing]) });
@@ -98,6 +101,7 @@ for (const path of ["/", "/listings"]) {
       await page.route("**/api/listings", route => route.fulfill({ json: null }));
     } else {
       await page.route("**/api/listings/makes", route => route.fulfill({ json: ["API Motors"] }));
+      await page.route("**/api/listings/locations", route => route.fulfill({ json: [listing.location] }));
       await page.route("**/api/listings/page*", route => route.fulfill({ json: null }));
     }
 
@@ -565,6 +569,130 @@ test("Web forwards the live API contract and keeps missing details as JSON 404",
   expect(Array.isArray(teslaModels)).toBe(true);
   expect(teslaModels.length).toBeGreaterThan(0);
   expect(teslaModels.some((model: string) => model.toLowerCase() === selectedModel.toLowerCase())).toBe(true);
+
+  // Location options are read from all published listings and are independent of page filters.
+  // /api/listings is id-ascending, so the case-insensitive dedup keeps the label of the
+  // lowest listing id, exactly as the API does. Labels stay byte-for-byte as stored.
+  const locationsResponse = await request.get(absoluteUrl("/api/listings/locations"));
+  expect(locationsResponse.status()).toBe(200);
+  const locations = await locationsResponse.json();
+  expect(Array.isArray(locations)).toBe(true);
+  const expectedLocationsByLabel = new Map<string, string>();
+  for (const card of cards) {
+    const typedCard = card as { location: string | null };
+    if (typeof typedCard.location !== "string" || typedCard.location.trim().length === 0) {
+      continue;
+    }
+
+    const labelKey = typedCard.location.toLowerCase();
+    if (!expectedLocationsByLabel.has(labelKey)) {
+      expectedLocationsByLabel.set(labelKey, typedCard.location);
+    }
+  }
+
+  const expectedLocations = [...expectedLocationsByLabel.values()];
+  expectedLocations.sort((left: string, right: string) => {
+    const leftKey = left.toUpperCase();
+    const rightKey = right.toUpperCase();
+    return leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0;
+  });
+  expect(locations.length).toBe(expectedLocations.length);
+  expect(locations).toEqual(expectedLocations);
+  const filteredLocations = await request.get(
+    absoluteUrl("/api/listings/locations?make=tesla&yearFrom=2030&page=9&pageSize=1&location=Nowhere"),
+  );
+  expect(filteredLocations.status()).toBe(200);
+  expect(await filteredLocations.json()).toEqual(locations);
+
+  const selectedLocation = cards.find((card: { location: string | null }) =>
+    typeof card.location === "string" && card.location.trim().length > 0) as { location: string } | undefined;
+  expect(selectedLocation).toBeDefined();
+  if (!selectedLocation) throw new Error("The Development seed has no located listing to filter");
+
+  const locationOnly = await request.get(absoluteUrl(
+    `/api/listings/page?location=${encodeURIComponent(selectedLocation.location.toUpperCase())}&page=1&pageSize=24`,
+  ));
+  expect(locationOnly.status()).toBe(200);
+  const locationOnlyPayload = await locationOnly.json();
+  const cardsInSelectedLocation = cards.filter((card: { location: string }) =>
+    card.location.toLowerCase() === selectedLocation.location.toLowerCase());
+  expect(locationOnlyPayload.totalCount).toBe(cardsInSelectedLocation.length);
+  expect(locationOnlyPayload.totalPages).toBe(Math.ceil(cardsInSelectedLocation.length / 24));
+  expect(locationOnlyPayload.items.map((card: { id: number }) => card.id))
+    .toEqual(cardsInSelectedLocation.map((card: { id: number }) => card.id));
+  expect(locationOnlyPayload.items.every((card: { location: string }) =>
+    card.location.toLowerCase() === selectedLocation.location.toLowerCase())).toBe(true);
+
+  const blankLocation = await request.get(absoluteUrl("/api/listings/page?location=%20%20&page=1&pageSize=24"));
+  expect(blankLocation.status()).toBe(200);
+  expect((await blankLocation.json()).totalCount).toBe(cards.length);
+
+  const unknownLocation = await request.get(absoluteUrl("/api/listings/page?location=NotARealLocation&page=2&pageSize=3"));
+  expect(unknownLocation.status()).toBe(200);
+  const unknownLocationPayload = await unknownLocation.json();
+  expect(unknownLocationPayload.totalCount).toBe(0);
+  expect(unknownLocationPayload.totalPages).toBe(0);
+  expect(unknownLocationPayload.items).toEqual([]);
+
+  // `%`, `_`, and backslash stay literal under PostgreSQL. The last two values would match
+  // the selected real label if the database treated them as LIKE wildcards.
+  for (const wildcardValue of [
+    "%",
+    "_",
+    "\\",
+    `${selectedLocation.location.slice(0, -1)}_`,
+    `${selectedLocation.location}%`,
+  ]) {
+    const wildcardResponse = await request.get(absoluteUrl(
+      `/api/listings/page?location=${encodeURIComponent(wildcardValue)}&page=1&pageSize=24`,
+    ));
+    expect(wildcardResponse.status()).toBe(200);
+    const wildcardPayload = await wildcardResponse.json();
+    expect(wildcardPayload.totalCount).toBe(
+      cards.filter((card: { location: string | null }) => card.location === wildcardValue).length,
+    );
+  }
+
+  const locationTarget = cardsInSelectedLocation.find((card: { fuelType: string | null; transmission: string | null }) =>
+    card.fuelType !== null && card.transmission !== null) as {
+      id: number; make: string; model: string; year: number; mileage: number;
+      fuelType: string; transmission: string; location: string;
+    } | undefined;
+  expect(locationTarget).toBeDefined();
+  if (!locationTarget) throw new Error("The Development seed has no complete located listing to filter");
+
+  const allFiltersWithLocation = new URLSearchParams({
+    make: locationTarget.make, model: locationTarget.model,
+    yearFrom: String(locationTarget.year), yearTo: String(locationTarget.year),
+    mileageFrom: String(locationTarget.mileage), mileageTo: String(locationTarget.mileage),
+    fuelType: locationTarget.fuelType.toLowerCase(), transmission: locationTarget.transmission.toLowerCase(),
+    location: locationTarget.location.toLowerCase(), sort: "year-desc", page: "1", pageSize: "1",
+  });
+  const expectedWithLocation = cards.filter((card: typeof locationTarget) =>
+    card.make.toLowerCase() === locationTarget.make.toLowerCase() &&
+    card.model.toLowerCase() === locationTarget.model.toLowerCase() &&
+    card.year === locationTarget.year && card.mileage === locationTarget.mileage &&
+    card.fuelType === locationTarget.fuelType && card.transmission === locationTarget.transmission &&
+    card.location.toLowerCase() === locationTarget.location.toLowerCase());
+  const fullyFilteredWithLocation = await request.get(absoluteUrl(`/api/listings/page?${allFiltersWithLocation}`));
+  expect(fullyFilteredWithLocation.status()).toBe(200);
+  const fullyFilteredWithLocationPayload = await fullyFilteredWithLocation.json();
+  expect(fullyFilteredWithLocationPayload.totalCount).toBe(expectedWithLocation.length);
+  expect(fullyFilteredWithLocationPayload.totalPages).toBe(expectedWithLocation.length);
+  expect(fullyFilteredWithLocationPayload.items.map((card: { id: number }) => card.id))
+    .toEqual(expectedWithLocation.slice(0, 1).map((card: typeof locationTarget) => card.id));
+  expect(fullyFilteredWithLocationPayload.items.every((card: { location: string }) =>
+    card.location.toLowerCase() === locationTarget.location.toLowerCase())).toBe(true);
+
+  const wrongLocation = new URLSearchParams(allFiltersWithLocation);
+  wrongLocation.set("location", "NotARealLocation");
+  const wrongLocationResponse = await request.get(absoluteUrl(`/api/listings/page?${wrongLocation}`));
+  expect(wrongLocationResponse.status()).toBe(200);
+  expect((await wrongLocationResponse.json()).totalCount).toBe(0);
+
+  const homeIgnoresLocation = await request.get(absoluteUrl("/api/listings?location=Kyiv%2C%20Ukraine"));
+  expect(homeIgnoresLocation.status()).toBe(200);
+  expect((await homeIgnoresLocation.json()).map((card: { id: number }) => card.id)).toEqual(expectedOrderedIds);
 
   const detail = await request.get(absoluteUrl(`/api/listings/${cards[0].id}`));
   expect(detail.status()).toBe(200);

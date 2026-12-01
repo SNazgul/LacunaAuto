@@ -1160,6 +1160,344 @@ public sealed class PublicListingsEndpointTests
     }
 
     [Fact]
+    public async Task GetListingLocations_ShouldReturnDistinctPublishedLocationsInDeterministicOrder()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+
+        await using var factory = new ListingsApiFactory();
+        await factory.SeedAsync(
+        [
+            CreateListing(id: 1, isPublished: true, make: "Tesla", model: "Model 3", location: "Lviv, Ukraine"),
+            CreateListing(id: 2, isPublished: true, make: "Tesla", model: "Model Y", location: "Kyiv, Ukraine"),
+            CreateListing(id: 3, isPublished: true, make: "BMW", model: "X5", location: "  kyiv, UKRAINE  "),
+            CreateListing(id: 4, isPublished: true, make: "Audi", model: "Q5", location: "  Auto%_Group "),
+            CreateListing(id: 5, isPublished: true, make: "Ford", model: "Mustang", location: null),
+            CreateListing(id: 6, isPublished: true, make: "Ford", model: "Focus", location: "   "),
+            CreateListing(id: 7, isPublished: true, make: "Ford", model: "Mondeo", location: ""),
+            CreateListing(id: 8, isPublished: false, make: "Skoda", model: "Octavia", location: "Odesa, Ukraine")
+        ],
+            cancellationToken);
+
+        using var client = factory.CreateClient();
+        using var response = await client.GetAsync("/api/listings/locations", cancellationToken);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("application/json", response.Content.Headers.ContentType?.MediaType);
+        var locations = await response.Content.ReadFromJsonAsync<List<string>>(cancellationToken);
+
+        Assert.NotNull(locations);
+        // Case-insensitive deduplication keeps the label of the lowest published listing ID
+        // and the result is sorted deterministically. Null and blank labels never appear.
+        Assert.Equal(["Auto%_Group", "Kyiv, Ukraine", "Lviv, Ukraine"], locations);
+        Assert.DoesNotContain(locations, location => string.Equals(location, "Odesa, Ukraine", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task GetListingLocations_ShouldReturnEmptyArrayWhenNoPublishedListingHasAUsableLocation()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+
+        await using var factory = new ListingsApiFactory();
+        await factory.SeedAsync(
+        [
+            CreateListing(id: 1, isPublished: true, make: "Tesla", model: "Model 3", location: null),
+            CreateListing(id: 2, isPublished: true, make: "BMW", model: "X5", location: " "),
+            CreateListing(id: 3, isPublished: false, make: "Audi", model: "Q5", location: "Odesa, Ukraine")
+        ],
+            cancellationToken);
+
+        using var client = factory.CreateClient();
+        var locations = await client.GetFromJsonAsync<List<string>>("/api/listings/locations", cancellationToken);
+
+        Assert.NotNull(locations);
+        Assert.Empty(locations);
+    }
+
+    [Theory]
+    [InlineData("/api/listings/locations")]
+    [InlineData("/api/listings/locations?make=tesla&model=model%203&yearFrom=2030&mileageFrom=999999&fuelType=Electric&transmission=Manual&location=Nowhere&sort=year-desc&page=9&pageSize=1")]
+    public async Task GetListingLocations_ShouldIgnoreBrowsingFilterParameters(string route)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+
+        await using var factory = new ListingsApiFactory();
+        await factory.SeedAsync(
+        [
+            CreateListing(id: 1, isPublished: true, make: "Tesla", model: "Model 3", location: "Kyiv, Ukraine"),
+            CreateListing(id: 2, isPublished: true, make: "BMW", model: "X5", location: "Lviv, Ukraine")
+        ],
+            cancellationToken);
+
+        using var client = factory.CreateClient();
+        var locations = await client.GetFromJsonAsync<List<string>>(route, cancellationToken);
+
+        Assert.NotNull(locations);
+        Assert.Equal(["Kyiv, Ukraine", "Lviv, Ukraine"], locations);
+    }
+
+    [Fact]
+    public async Task GetListingLocations_ShouldStayDistinctFromTheListingIdRoute()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+
+        await using var factory = new ListingsApiFactory();
+        await factory.SeedAsync([CreateListing(id: 1, isPublished: true, make: "Tesla", model: "Model 3", location: "Kyiv, Ukraine")], cancellationToken);
+
+        using var client = factory.CreateClient();
+        using var locationsResponse = await client.GetAsync("/api/listings/locations", cancellationToken);
+        Assert.Equal(HttpStatusCode.OK, locationsResponse.StatusCode);
+        Assert.Equal(["Kyiv, Ukraine"], await locationsResponse.Content.ReadFromJsonAsync<List<string>>(cancellationToken));
+
+        using var detailsResponse = await client.GetAsync("/api/listings/1", cancellationToken);
+        Assert.Equal(HttpStatusCode.OK, detailsResponse.StatusCode);
+    }
+
+    [Fact]
+    public async Task GetListingsPage_ShouldFilterByLocationUsingExactCaseInsensitiveMatch()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+
+        await using var factory = new ListingsApiFactory();
+        await factory.SeedAsync(
+        [
+            CreateListing(id: 1, isPublished: true, make: "Tesla", model: "Model 3", location: "Kyiv, Ukraine"),
+            CreateListing(id: 2, isPublished: true, make: "TESLA", model: "Model Y", location: "KYIV, ukraine"),
+            CreateListing(id: 3, isPublished: true, make: "Tesla", model: "Model S", location: "Kyiv, Ukraine region"),
+            CreateListing(id: 4, isPublished: true, make: "Tesla", model: "Model X", location: "Lviv, Ukraine"),
+            CreateListing(id: 5, isPublished: false, make: "Tesla", model: "Roadster", location: "Kyiv, Ukraine")
+        ],
+            cancellationToken);
+
+        using var client = factory.CreateClient();
+        using var response = await client.GetAsync("/api/listings/page?location=kyiv%2C%20UKRAINE&page=1&pageSize=8", cancellationToken);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var page = await response.Content.ReadFromJsonAsync<PublicListingsPageResponse>(cancellationToken);
+
+        Assert.NotNull(page);
+        Assert.Equal(2, page.TotalCount);
+        Assert.Equal(1, page.TotalPages);
+        Assert.Equal([1, 2], page.Items.Select(listing => listing.Id));
+        Assert.All(page.Items, listing => Assert.Equal("Kyiv, Ukraine", listing.Location, ignoreCase: true));
+    }
+
+    [Fact]
+    public async Task GetListingsPage_ShouldTreatPercentUnderscoreAndBackslashAsLiteralCharactersInLocationFilter()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+
+        await using var factory = new ListingsApiFactory();
+        await factory.SeedAsync(
+        [
+            CreateListing(id: 1, isPublished: true, make: "Tesla", model: "Model 3", location: "Auto%_Group"),
+            CreateListing(id: 2, isPublished: true, make: "Tesla", model: "Model Y", location: "AutoAnyGroup"),
+            CreateListing(id: 3, isPublished: true, make: "Tesla", model: "Model S", location: "AutoABGroup"),
+            CreateListing(id: 4, isPublished: true, make: "Tesla", model: "Model X", location: @"Road\%_Way"),
+            CreateListing(id: 5, isPublished: true, make: "Tesla", model: "Model C", location: @"RoadXQWay")
+        ],
+            cancellationToken);
+
+        using var client = factory.CreateClient();
+        using var percentUnderscoreResponse = await client.GetAsync("/api/listings/page?location=auto%25_group&page=1&pageSize=8", cancellationToken);
+        Assert.Equal(HttpStatusCode.OK, percentUnderscoreResponse.StatusCode);
+        var percentUnderscorePage = await percentUnderscoreResponse.Content.ReadFromJsonAsync<PublicListingsPageResponse>(cancellationToken);
+
+        Assert.NotNull(percentUnderscorePage);
+        Assert.Equal(1, percentUnderscorePage.TotalCount);
+        Assert.Equal([1], percentUnderscorePage.Items.Select(listing => listing.Id));
+        Assert.Equal("Auto%_Group", Assert.Single(percentUnderscorePage.Items).Location);
+
+        using var backslashResponse = await client.GetAsync("/api/listings/page?location=road%5C%25_way&page=1&pageSize=8", cancellationToken);
+        Assert.Equal(HttpStatusCode.OK, backslashResponse.StatusCode);
+        var backslashPage = await backslashResponse.Content.ReadFromJsonAsync<PublicListingsPageResponse>(cancellationToken);
+
+        Assert.NotNull(backslashPage);
+        Assert.Equal(1, backslashPage.TotalCount);
+        Assert.Equal([4], backslashPage.Items.Select(listing => listing.Id));
+        Assert.Equal(@"Road\%_Way", Assert.Single(backslashPage.Items).Location);
+    }
+
+    [Theory]
+    [InlineData("&location=")]
+    [InlineData("&location=%20")]
+    [InlineData("&location=%20%20%20")]
+    public async Task GetListingsPage_ShouldTreatBlankLocationAsUnset(string querySuffix)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+
+        await using var factory = new ListingsApiFactory();
+        await factory.SeedAsync(
+        [
+            CreateListing(id: 1, isPublished: true, make: "Tesla", model: "Model 3", location: "Kyiv, Ukraine"),
+            CreateListing(id: 2, isPublished: true, make: "BMW", model: "X5", location: "Lviv, Ukraine"),
+            CreateListing(id: 3, isPublished: false, make: "Audi", model: "Q5", location: "Odesa, Ukraine")
+        ],
+            cancellationToken);
+
+        using var client = factory.CreateClient();
+        using var unfiltered = await client.GetAsync("/api/listings/page?page=1&pageSize=8", cancellationToken);
+        var unfilteredPage = await unfiltered.Content.ReadFromJsonAsync<PublicListingsPageResponse>(cancellationToken);
+
+        using var response = await client.GetAsync($"/api/listings/page?page=1&pageSize=8{querySuffix}", cancellationToken);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var page = await response.Content.ReadFromJsonAsync<PublicListingsPageResponse>(cancellationToken);
+
+        Assert.NotNull(unfilteredPage);
+        Assert.NotNull(page);
+        Assert.Equal(2, page.TotalCount);
+        Assert.Equal(unfilteredPage.Items.Select(listing => listing.Id), page.Items.Select(listing => listing.Id));
+    }
+
+    [Fact]
+    public async Task GetListingsPage_ShouldReturnEmptyPageForUnknownLocation()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+
+        await using var factory = new ListingsApiFactory();
+        await factory.SeedAsync(
+        [
+            CreateListing(id: 1, isPublished: true, make: "Tesla", model: "Model 3", location: "Kyiv, Ukraine"),
+            CreateListing(id: 2, isPublished: true, make: "BMW", model: "X5", location: "Lviv, Ukraine")
+        ],
+            cancellationToken);
+
+        using var client = factory.CreateClient();
+        using var response = await client.GetAsync("/api/listings/page?location=NotARealLocation&page=2&pageSize=3", cancellationToken);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var page = await response.Content.ReadFromJsonAsync<PublicListingsPageResponse>(cancellationToken);
+
+        Assert.NotNull(page);
+        Assert.Equal(2, page.Page);
+        Assert.Equal(3, page.PageSize);
+        Assert.Equal(0, page.TotalCount);
+        Assert.Equal(0, page.TotalPages);
+        Assert.Empty(page.Items);
+    }
+
+    [Fact]
+    public async Task GetListingsPage_ShouldMatchTrimmedStoredLocationsButNotNullOrBlank()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+
+        await using var factory = new ListingsApiFactory();
+        await factory.SeedAsync(
+        [
+            CreateListing(id: 1, isPublished: true, make: "Tesla", model: "Model 3", location: null),
+            CreateListing(id: 2, isPublished: true, make: "Tesla", model: "Model Y", location: ""),
+            CreateListing(id: 3, isPublished: true, make: "Tesla", model: "Model S", location: "   "),
+            CreateListing(id: 4, isPublished: true, make: "Tesla", model: "Model X", location: " Kyiv, Ukraine"),
+            CreateListing(id: 5, isPublished: true, make: "Tesla", model: "Model C", location: "Kyiv, Ukraine ")
+        ],
+            cancellationToken);
+
+        using var client = factory.CreateClient();
+        using var response = await client.GetAsync("/api/listings/page?location=Kyiv%2C%20Ukraine&page=1&pageSize=8", cancellationToken);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var page = await response.Content.ReadFromJsonAsync<PublicListingsPageResponse>(cancellationToken);
+
+        Assert.NotNull(page);
+        Assert.Equal(2, page.TotalCount);
+        Assert.Equal(1, page.TotalPages);
+        Assert.Equal([4, 5], page.Items.Select(listing => listing.Id));
+    }
+
+    [Fact]
+    public async Task GetListingsPage_ShouldFilterByLocationWithoutMakeOrModel()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+
+        await using var factory = new ListingsApiFactory();
+        await factory.SeedAsync(
+        [
+            CreateListing(id: 1, isPublished: true, make: "Tesla", model: "Model 3", location: "Kyiv, Ukraine"),
+            CreateListing(id: 2, isPublished: true, make: "BMW", model: "X5", location: "Kyiv, Ukraine"),
+            CreateListing(id: 3, isPublished: true, make: "Audi", model: "Q5", location: "Lviv, Ukraine")
+        ],
+            cancellationToken);
+
+        using var client = factory.CreateClient();
+        using var response = await client.GetAsync("/api/listings/page?location=KYIV%2C%20UKRAINE&page=1&pageSize=8", cancellationToken);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var page = await response.Content.ReadFromJsonAsync<PublicListingsPageResponse>(cancellationToken);
+
+        Assert.NotNull(page);
+        Assert.Equal([1, 2], page.Items.Select(listing => listing.Id));
+        Assert.Equal(2, page.TotalCount);
+    }
+
+    [Fact]
+    public async Task GetListingsPage_ShouldComposeLocationWithEveryOtherFilterBeforeCountAndPaging()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var factory = new ListingsApiFactory();
+        await factory.SeedAsync(
+        [
+            CreateListing(1, true, "Tesla", "Model 3", year: 2022, mileage: 10000, fuelType: FuelType.Electric, transmissionType: TransmissionType.Automatic, location: "Kyiv, Ukraine"),
+            CreateListing(2, true, "Tesla", "Model 3", year: 2023, mileage: 15000, fuelType: FuelType.Electric, transmissionType: TransmissionType.Automatic, location: "Kyiv, Ukraine"),
+            CreateListing(3, true, "Tesla", "Model 3", year: 2024, mileage: 10000, fuelType: FuelType.Electric, transmissionType: TransmissionType.Automatic, location: "kyiv, UKRAINE"),
+            CreateListing(4, true, "Tesla", "Model 3", year: 2023, mileage: 30000, fuelType: FuelType.Electric, transmissionType: TransmissionType.Automatic, location: "Kyiv, Ukraine"),
+            CreateListing(5, true, "Tesla", "Model 3", year: 2023, mileage: 10000, fuelType: FuelType.Electric, transmissionType: TransmissionType.Manual, location: "Kyiv, Ukraine"),
+            CreateListing(6, true, "Tesla", "Model 3", year: 2023, mileage: 10000, fuelType: FuelType.Petrol, transmissionType: TransmissionType.Automatic, location: "Kyiv, Ukraine"),
+            CreateListing(7, true, "Tesla", "Model Y", year: 2023, mileage: 10000, fuelType: FuelType.Electric, transmissionType: TransmissionType.Automatic, location: "Kyiv, Ukraine"),
+            CreateListing(8, true, "BMW", "Model 3", year: 2023, mileage: 10000, fuelType: FuelType.Electric, transmissionType: TransmissionType.Automatic, location: "Kyiv, Ukraine"),
+            CreateListing(9, true, "Tesla", "Model 3", year: 2023, mileage: 10000, fuelType: FuelType.Electric, transmissionType: TransmissionType.Automatic, location: "Lviv, Ukraine"),
+            CreateListing(10, false, "Tesla", "Model 3", year: 2023, mileage: 10000, fuelType: FuelType.Electric, transmissionType: TransmissionType.Automatic, location: "Kyiv, Ukraine")
+        ], cancellationToken);
+
+        using var client = factory.CreateClient();
+        const string filters = "make=tesla&model=model%203&yearFrom=2022&yearTo=2023&mileageFrom=10000&mileageTo=15000&fuelType=eLeCtRiC&transmission=aUtOmAtIc&location=KYIV%2C%20ukraine&sort=year-desc";
+        for (var pageNumber = 1; pageNumber <= 2; pageNumber++)
+        {
+            using var response = await client.GetAsync($"/api/listings/page?{filters}&page={pageNumber}&pageSize=1", cancellationToken);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var page = await response.Content.ReadFromJsonAsync<PublicListingsPageResponse>(cancellationToken);
+            Assert.NotNull(page);
+            Assert.Equal(2, page.TotalCount);
+            Assert.Equal(2, page.TotalPages);
+            Assert.Equal(pageNumber == 1 ? 2 : 1, Assert.Single(page.Items).Id);
+        }
+
+        using var otherLocationResponse = await client.GetAsync(
+            "/api/listings/page?make=tesla&model=model%203&yearFrom=2022&yearTo=2023&mileageFrom=10000" +
+                "&mileageTo=15000&fuelType=eLeCtRiC&transmission=aUtOmAtIc&location=Lviv%2C%20Ukraine" +
+                "&sort=year-desc&page=1&pageSize=1",
+            cancellationToken);
+        Assert.Equal(HttpStatusCode.OK, otherLocationResponse.StatusCode);
+        var otherLocationPage = await otherLocationResponse.Content.ReadFromJsonAsync<PublicListingsPageResponse>(cancellationToken);
+
+        Assert.NotNull(otherLocationPage);
+        Assert.Equal(1, otherLocationPage.TotalCount);
+        Assert.Equal(1, otherLocationPage.TotalPages);
+        Assert.Equal([9], otherLocationPage.Items.Select(listing => listing.Id));
+    }
+
+    [Fact]
+    public async Task GetListings_ShouldNotApplyLocationBecauseTheHomeContractHasNoLocationFilter()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+
+        await using var factory = new ListingsApiFactory();
+        await factory.SeedAsync(
+        [
+            CreateListing(id: 1, isPublished: true, make: "Tesla", model: "Model 3", location: "Kyiv, Ukraine"),
+            CreateListing(id: 2, isPublished: true, make: "BMW", model: "X5", location: "Lviv, Ukraine")
+        ],
+            cancellationToken);
+
+        using var client = factory.CreateClient();
+        using var response = await client.GetAsync("/api/listings?location=Kyiv%2C%20Ukraine", cancellationToken);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var listings = await response.Content.ReadFromJsonAsync<List<PublicListingCardResponse>>(cancellationToken);
+
+        Assert.NotNull(listings);
+        Assert.Equal([1, 2], listings.Select(listing => listing.Id));
+    }
+
+    [Fact]
     public async Task GetListings_ShouldReturnPublishedListingsInIdOrderWithExpectedValues()
     {
         var cancellationToken = TestContext.Current.CancellationToken;

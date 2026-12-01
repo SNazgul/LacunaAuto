@@ -51,7 +51,7 @@ public sealed class ListingsClient(HttpClient httpClient)
         return GetListingsPageAsync(make, model, sort, null, null, null, null, page, pageSize, null, null, cancellationToken);
     }
 
-    public async Task<PagedVehicleListingsModel> GetListingsPageAsync(
+    public Task<PagedVehicleListingsModel> GetListingsPageAsync(
         string? make,
         string? model,
         string? sort,
@@ -65,10 +65,30 @@ public sealed class ListingsClient(HttpClient httpClient)
         int? mileageTo,
         CancellationToken cancellationToken)
     {
+        return GetListingsPageAsync(
+            make, model, sort, yearFrom, yearTo, fuelType, transmission, page, pageSize,
+            mileageFrom, mileageTo, location: null, cancellationToken);
+    }
+
+    public async Task<PagedVehicleListingsModel> GetListingsPageAsync(
+        string? make,
+        string? model,
+        string? sort,
+        int? yearFrom,
+        int? yearTo,
+        string? fuelType,
+        string? transmission,
+        int page,
+        int pageSize,
+        int? mileageFrom,
+        int? mileageTo,
+        string? location,
+        CancellationToken cancellationToken)
+    {
         ValidatePagination(page, pageSize);
         ValidateMileageBound(mileageFrom, nameof(mileageFrom));
         ValidateMileageBound(mileageTo, nameof(mileageTo));
-        var route = BuildListingsPageRoute(make, model, sort, yearFrom, yearTo, fuelType, transmission, page, pageSize, mileageFrom, mileageTo);
+        var route = BuildListingsPageRoute(make, model, sort, yearFrom, yearTo, fuelType, transmission, page, pageSize, mileageFrom, mileageTo, location);
         return await _httpClient.GetFromJsonAsync<PagedVehicleListingsModel>(route, _jsonOptions, cancellationToken)
             ?? throw new JsonException("The paged listings response was empty.");
     }
@@ -120,6 +140,30 @@ public sealed class ListingsClient(HttpClient httpClient)
         return distinctModels;
     }
 
+    public async Task<IReadOnlyList<string>> GetListingLocationsAsync(CancellationToken cancellationToken)
+    {
+        var locations = await _httpClient.GetFromJsonAsync<List<string>>("api/listings/locations", _jsonOptions, cancellationToken)
+            ?? throw new JsonException("The listing locations response was empty.");
+
+        var distinctLocations = new List<string>(locations.Count);
+        var seenLocations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var location in locations)
+        {
+            if (string.IsNullOrWhiteSpace(location))
+            {
+                continue;
+            }
+
+            if (seenLocations.Add(location))
+            {
+                distinctLocations.Add(location);
+            }
+        }
+
+        distinctLocations.Sort(StringComparer.OrdinalIgnoreCase);
+        return distinctLocations;
+    }
+
     public async Task<VehicleListingCardModel?> GetListingAsync(int id, CancellationToken cancellationToken)
     {
         using var response = await _httpClient.GetAsync($"api/listings/{id}", cancellationToken);
@@ -164,9 +208,10 @@ public sealed class ListingsClient(HttpClient httpClient)
         int page,
         int pageSize,
         int? mileageFrom,
-        int? mileageTo)
+        int? mileageTo,
+        string? location)
     {
-        var queryValues = new List<string>(11);
+        var queryValues = new List<string>(12);
 
         if (!string.IsNullOrWhiteSpace(make))
         {
@@ -215,6 +260,11 @@ public sealed class ListingsClient(HttpClient httpClient)
         if (mileageTo is not null)
         {
             queryValues.Add($"mileageTo={mileageTo.Value}");
+        }
+
+        if (!string.IsNullOrWhiteSpace(location))
+        {
+            queryValues.Add($"location={Uri.EscapeDataString(location.Trim())}");
         }
 
         return $"api/listings/page?{string.Join("&", queryValues)}";

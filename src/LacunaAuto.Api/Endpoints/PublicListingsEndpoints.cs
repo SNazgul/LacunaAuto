@@ -50,7 +50,7 @@ public static class PublicListingsEndpoints
             .AllowAnonymous()
             .WithName("GetListingsPage")
             .WithSummary("Gets one published listings page for public browsing.")
-            .WithDescription("Returns paged published listings. Applies optional make, model, inclusive year and mileage bounds, fuel type, and transmission filters before counting and paging.")
+            .WithDescription("Returns paged published listings. Applies optional make, model, inclusive year and mileage bounds, fuel type, transmission, and exact case-insensitive location filters before counting and paging.")
             .Produces<PublicListingsPageDto>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status500InternalServerError);
@@ -93,6 +93,14 @@ public static class PublicListingsEndpoints
             .WithDescription("Returns case-insensitive distinct model options from published listings for the selected make.")
             .Produces<List<string>>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status500InternalServerError);
+
+        endpoints.MapGet("/api/listings/locations", GetListingLocationsAsync)
+            .AllowAnonymous()
+            .WithName("GetListingLocations")
+            .WithSummary("Gets published listing locations for public browsing.")
+            .WithDescription("Returns trimmed, case-insensitive distinct non-blank location labels from all published listings. Applies no page filters.")
+            .Produces<List<string>>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status500InternalServerError);
 
         endpoints.MapGet("/api/listings/{id:int}", GetListingAsync)
@@ -150,6 +158,40 @@ public static class PublicListingsEndpoints
         return TypedResults.Ok(visibleModels);
     }
 
+    private static async Task<IResult> GetListingLocationsAsync(
+        LacunaAutoDbContext dbContext,
+        CancellationToken cancellationToken)
+    {
+        // Listing ID order keeps the deduplicated label stable across providers:
+        // the first published listing that introduces a location label wins.
+        var publishedLocations = await dbContext.Listings
+            .AsNoTracking()
+            .Where(listing => listing.IsPublished && listing.Location != null)
+            .OrderBy(listing => listing.Id)
+            .Select(listing => listing.Location)
+            .ToListAsync(cancellationToken);
+
+        var visibleLocations = new List<string>(publishedLocations.Count);
+        var seenLocations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var publishedLocation in publishedLocations)
+        {
+            if (publishedLocation is null || string.IsNullOrWhiteSpace(publishedLocation))
+            {
+                continue;
+            }
+
+            var trimmedLocation = publishedLocation.Trim();
+            if (seenLocations.Add(trimmedLocation))
+            {
+                visibleLocations.Add(trimmedLocation);
+            }
+        }
+
+        visibleLocations.Sort(StringComparer.OrdinalIgnoreCase);
+
+        return TypedResults.Ok(visibleLocations);
+    }
+
     private static async Task<IResult> GetListingsPageAsync(
         string? make,
         string? model,
@@ -158,6 +200,7 @@ public static class PublicListingsEndpoints
         string? sort,
         string? fuelType,
         string? transmission,
+        string? location,
         string? page,
         string? pageSize,
         string? mileageFrom,
@@ -213,6 +256,7 @@ public static class PublicListingsEndpoints
         }
 
         var normalizedSort = NormalizeSort(sort);
+        var normalizedLocation = NormalizeOptionalText(location);
 
         var filteredListingsQuery = ApplyYearBounds(
             CreatePublishedListingsQuery(
@@ -220,7 +264,8 @@ public static class PublicListingsEndpoints
                 normalizedMake,
                 normalizedModel,
                 normalizedMileageFrom,
-                normalizedMileageTo),
+                normalizedMileageTo,
+                normalizedLocation),
             normalizedYearFrom,
             normalizedYearTo);
         if (normalizedFuelType.HasValue)
@@ -274,7 +319,8 @@ public static class PublicListingsEndpoints
         string? normalizedMake,
         string? normalizedModel,
         int? normalizedMileageFrom = null,
-        int? normalizedMileageTo = null)
+        int? normalizedMileageTo = null,
+        string? normalizedLocation = null)
     {
         var publishedListingsQuery = dbContext.Listings
             .AsNoTracking()
@@ -300,6 +346,11 @@ public static class PublicListingsEndpoints
         {
             publishedListingsQuery = publishedListingsQuery
                 .Where(listing => listing.Mileage <= normalizedMileageTo.Value);
+        }
+
+        if (normalizedLocation is not null)
+        {
+            publishedListingsQuery = ApplyLocationFilter(publishedListingsQuery, dbContext, normalizedLocation);
         }
 
         return publishedListingsQuery;
@@ -331,6 +382,24 @@ public static class PublicListingsEndpoints
         }
 
         return listings.Where(listing => string.Equals(listing.Model, model, StringComparison.InvariantCultureIgnoreCase));
+    }
+
+    private static IQueryable<VehicleListing> ApplyLocationFilter(
+        IQueryable<VehicleListing> listings,
+        LacunaAutoDbContext dbContext,
+        string location)
+    {
+        if (dbContext.Database.IsNpgsql())
+        {
+            var escapedLocation = EscapeLikePattern(location);
+            return listings.Where(
+                listing => listing.Location != null &&
+                    EF.Functions.ILike(listing.Location.Trim(), escapedLocation, "\\"));
+        }
+
+        return listings.Where(
+            listing => listing.Location != null &&
+                string.Equals(listing.Location.Trim(), location, StringComparison.InvariantCultureIgnoreCase));
     }
 
     private static IQueryable<VehicleListing> ApplyYearBounds(

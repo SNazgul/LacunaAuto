@@ -74,6 +74,7 @@
 .sort-filter,
 .make-filter,
 .model-filter,
+.location-filter,
 .fuel-filter,
 .transmission-filter {
     min-width: 0;
@@ -106,7 +107,9 @@
 }
 
 .model-options-status,
-.model-options-error {
+.model-options-error,
+.location-options-status,
+.location-options-error {
     display: flex;
     align-items: center;
     gap: var(--spacing-xs);
@@ -115,7 +118,8 @@
     color: var(--color-text-secondary);
 }
 
-.model-options-error button {
+.model-options-error button,
+.location-options-error button {
     border: none;
     background: none;
     color: var(--color-accent);
@@ -126,7 +130,8 @@
     text-decoration: underline;
 }
 
-.model-options-error button:disabled {
+.model-options-error button:disabled,
+.location-options-error button:disabled {
     opacity: 0.6;
     cursor: not-allowed;
 }
@@ -232,7 +237,8 @@
 
 .sort-filter-select,
 .make-filter-input,
-.model-filter-input {
+.model-filter-input,
+.location-filter-input {
     width: 100%;
     max-width: 100%;
     min-width: 0;
@@ -255,26 +261,30 @@
 }
 
 .make-filter-input,
-.model-filter-input {
+.model-filter-input,
+.location-filter-input {
     line-height: normal;
 }
 
 .sort-filter-select:focus,
 .make-filter-input:focus,
-.model-filter-input:focus {
+.model-filter-input:focus,
+.location-filter-input:focus {
     outline: 2px solid var(--color-accent);
     outline-offset: 2px;
 }
 
 .sort-filter-select:not(:disabled):hover,
 .make-filter-input:not(:disabled):hover,
-.model-filter-input:not(:disabled):hover {
+.model-filter-input:not(:disabled):hover,
+.location-filter-input:not(:disabled):hover {
     border-color: var(--color-text-secondary);
 }
 
 .sort-filter-select:disabled,
 .make-filter-input:disabled,
-.model-filter-input:disabled {
+.model-filter-input:disabled,
+.location-filter-input:disabled {
     opacity: 0.5;
     cursor: not-allowed;
 }
@@ -504,6 +514,7 @@
     .sort-filter,
     .make-filter,
     .model-filter,
+    .location-filter,
     .fuel-filter,
     .transmission-filter {
         width: clamp(136px, 15vw, 180px);
@@ -556,6 +567,22 @@
 }
 
 @media (min-width: 1200px) {
+    .sort-filter,
+    .make-filter,
+    .model-filter,
+    .location-filter,
+    .fuel-filter {
+        width: clamp(136px, 10.4vw, 150px);
+    }
+
+    .transmission-filter {
+        width: 180px;
+    }
+
+    .year-filter {
+        width: clamp(140px, 18vw, 220px);
+    }
+
     .listings-content {
         grid-template-columns: repeat(4, minmax(0, 1fr));
     }
