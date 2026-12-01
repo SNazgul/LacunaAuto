@@ -15,6 +15,9 @@ async function mockEmptyListings(page: Page) {
   await page.route("**/api/listings/models*", async route => {
     await route.fulfill({ json: [] });
   });
+  await page.route("**/api/listings/locations", async route => {
+    await route.fulfill({ json: [] });
+  });
   await page.route("**/api/listings/page*", async route => {
     await route.fulfill({ json: { items: [], page: 1, pageSize: 8, totalCount: 0, totalPages: 0 } });
   });

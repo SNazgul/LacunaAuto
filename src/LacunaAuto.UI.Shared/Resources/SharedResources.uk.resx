@@ -124,6 +124,12 @@
   <data name="AllModels" xml:space="preserve">
     <value>Усі моделі</value>
   </data>
+  <data name="Location" xml:space="preserve">
+    <value>Локація</value>
+  </data>
+  <data name="AllLocations" xml:space="preserve">
+    <value>Усі локації</value>
+  </data>
   <data name="AllFuelTypes" xml:space="preserve">
     <value>Усе паливо</value>
   </data>
@@ -162,6 +168,9 @@
   <!-- Empty and Error States -->
   <data name="NoResultsFound" xml:space="preserve">
     <value>Результатів не знайдено</value>
+  </data>
+  <data name="NoLocationsAvailable" xml:space="preserve">
+    <value>Немає доступних локацій</value>
   </data>
   <data name="ClearFilters" xml:space="preserve">
     <value>Скинути фільтри</value>
@@ -227,6 +236,9 @@
   </data>
   <data name="ErrorLoadingModels" xml:space="preserve">
     <value>Не вдалося завантажити моделі</value>
+  </data>
+  <data name="ErrorLoadingLocations" xml:space="preserve">
+    <value>Не вдалося завантажити локації</value>
   </data>
   <!-- Listings year range -->
   <data name="ModelYears" xml:space="preserve">

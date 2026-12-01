@@ -2,11 +2,12 @@
 
 ## Current Goal
 
-Continue milestone 2 browsing from the verified combined catalog filters.
+Continue milestone 2 browsing from the verified combined catalog filters, including location.
 
 ## Now
 
 - [x] Integrate make/model, model-year range, mileage range, fuel type, transmission, sorting, and pagination through the UI, Web proxy, API, and published-only query.
+- [x] Integrate the optional full-text location selector and filter through the UI, Web proxy, API, and published-only query.
 - [x] Verify combined filtering before count and paging, validation responses, localization, browser behavior, and 390/1440 px layouts.
 
 Keep the next change as a small end-to-end slice. Authentication, listing management, photo upload/storage, chat, and Hybrid work remain separate.
@@ -16,6 +17,12 @@ Keep the next change as a small end-to-end slice. Authentication, listing manage
 Choose the next agreed browsing behavior from the product roadmap. Keep prices in each listing's original currency until real conversion is explicitly implemented.
 
 ## Recently Completed
+
+- Public listings location filter verified on 2026-12-01.
+  - `GET /api/listings/locations` returns sorted, case-insensitively distinct, trimmed, nonblank locations from published listings independently of page filters. `GET /api/listings/page?location=...` matches the full location after trimming the request and stored text, without regard to case; SQL wildcard characters are literal. The predicate combines with existing filters before count and paging.
+  - The Web proxy and browser client forward location with existing filters, sort, and pagination. The accessible `/listings` selector loads options independently of results; typing narrows suggestions locally, while selection or clearing keeps other filters and sort and resets page to 1. EN/UK/RU labels and loading, empty, and retryable option-error states are covered.
+  - API and Web builds passed. API tests passed **105/105**; UI.Shared client and proxy tests passed **107/107**. Focused Playwright Listings, API browsing, and localization specs passed **53/53** against a disposable PostgreSQL 17 database and local Web/API hosts; an added browser regression for option loading during a listings failure passed **1/1**. A separate live Web → API → PostgreSQL probe verified that a padded stored location is returned trimmed in options and matches alongside an unpadded value. The selected-location page was visually inspected at 390 and 1440 px with no horizontal overflow.
+  - Full-solution restore, build, and test remain blocked by the existing missing `maui-android` workload (`NETSDK1147`); targeted projects were built and tested independently.
 
 - Integrated public catalog filters verified on 2026-11-29.
   - The Listings page, browser client, Web proxy, and API now combine make/model, optional inclusive year (1886..9999) and mileage (0..2147483647 km) bounds, fuel type, transmission, model-year sorting, and pagination. Every selected predicate runs before count and paging; changing one filter preserves the others and resets page to 1.
