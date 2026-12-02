@@ -99,6 +99,19 @@ const selectByLocation = (listings: ListingCard[], location: string | null): Lis
   return listings.filter((listing) => (listing.location ?? "").trim().toLowerCase() === expected);
 };
 
+// The API matches the trimmed keyword as a case-insensitive literal substring of make, model,
+// trim/variant, or location. SQL wildcard characters carry no special meaning.
+const selectByKeyword = (listings: ListingCard[], keyword: string | null): ListingCard[] => {
+  if (keyword === null) {
+    return listings;
+  }
+
+  const expected = keyword.toLowerCase();
+  return listings.filter((listing) =>
+    [listing.make, listing.model, listing.trimOrVariant ?? "", listing.location ?? ""]
+      .some((value) => value.toLowerCase().includes(expected)));
+};
+
 const createPagedResponse = (listings: ListingCard[], page: number, pageSize: number) => {
   const totalCount = listings.length;
   const totalPages = totalCount === 0 ? 0 : Math.ceil(totalCount / pageSize);
@@ -266,6 +279,7 @@ const mockFilterableListingsRoutes = async (
     const model = normalizeFilter(url.searchParams.get("model"));
     const sort = url.searchParams.get("sort");
     const location = normalizeFilter(url.searchParams.get("location"));
+    const keyword = normalizeFilter(url.searchParams.get("q"));
     const fuel = normalizeFilter(url.searchParams.get("fuelType"));
     const transmission = normalizeFilter(url.searchParams.get("transmission"));
     const yearFrom = parseIntParam(url, "yearFrom");
@@ -279,9 +293,12 @@ const mockFilterableListingsRoutes = async (
       return;
     }
 
-    let filtered = selectByLocation(
-      selectByMileageRange(selectByMakeAndModel(listings, make, model), mileageFrom, mileageTo),
-      location,
+    let filtered = selectByKeyword(
+      selectByLocation(
+        selectByMileageRange(selectByMakeAndModel(listings, make, model), mileageFrom, mileageTo),
+        location,
+      ),
+      keyword,
     );
     if (fuel !== null) {
       filtered = filtered.filter(listing => listing.fuelType === fuel);
@@ -412,6 +429,31 @@ const createChipFixture = (): ListingCard[] =>
       isNew: false,
     };
   });
+
+// 14 listings for the keyword-search tests. Each search case below is chosen so one field is the
+// only matching one:
+//   make       "toyota" -> 9, 10            model  "leaf" -> 12
+//   trim       "m sport" -> 4, 5            location "lviv" -> 5, 8, 12
+// "corolla" matches model 9, 10 while "long" matches trim 1, 2.
+// 13 and 14 carry SQL wildcard characters: "auto%_group" matches only 13, the wildcard-style
+// reading would also match 14 ("AutoZGroup"); "road\%_way" matches only 13 while the wildcard
+// reading would also match 14 ("RoadXQWay"). Unfiltered the fixture spans two result pages.
+const createSearchFixture = (): ListingCard[] => [
+  { id: 1, make: "Tesla", model: "Model 3", trimOrVariant: "Long Range", year: 2021, price: 40000, originalCurrencyCode: "USD", mileage: 10000, fuelType: "Electric", transmission: "Automatic", location: "Kyiv, Ukraine", imageUrl: null, isNew: false },
+  { id: 2, make: "Tesla", model: "Model Y", trimOrVariant: "Long Range", year: 2022, price: 45000, originalCurrencyCode: "USD", mileage: 20000, fuelType: "Electric", transmission: "Automatic", location: "Kyiv, Ukraine", imageUrl: null, isNew: false },
+  { id: 3, make: "Tesla", model: "Model 3", trimOrVariant: "City", year: 2023, price: 42000, originalCurrencyCode: "USD", mileage: 12000, fuelType: "Electric", transmission: "Manual", location: "Kyiv, Ukraine", imageUrl: null, isNew: false },
+  { id: 4, make: "BMW", model: "X5", trimOrVariant: "M Sport", year: 2023, price: 60000, originalCurrencyCode: "USD", mileage: 30000, fuelType: "Petrol", transmission: "Automatic", location: "Kyiv, Ukraine", imageUrl: null, isNew: false },
+  { id: 5, make: "BMW", model: "X5", trimOrVariant: "M Sport", year: 2024, price: 62000, originalCurrencyCode: "USD", mileage: 31000, fuelType: "Petrol", transmission: "Manual", location: "Lviv, Ukraine", imageUrl: null, isNew: false },
+  { id: 6, make: "Audi", model: "Q5", trimOrVariant: "Progress", year: 2022, price: 50000, originalCurrencyCode: "USD", mileage: 15000, fuelType: "Diesel", transmission: "Manual", location: "Kyiv Region, Ukraine", imageUrl: null, isNew: false },
+  { id: 7, make: "Audi", model: "Q5", trimOrVariant: "Base", year: 2021, price: 48000, originalCurrencyCode: "USD", mileage: 16000, fuelType: "Diesel", transmission: "Automatic", location: "Kyiv, Ukraine", imageUrl: null, isNew: false },
+  { id: 8, make: "Kia", model: "Rio", trimOrVariant: "Base", year: 2020, price: 20000, originalCurrencyCode: "USD", mileage: 22000, fuelType: "Petrol", transmission: "Manual", location: "Lviv, Ukraine", imageUrl: null, isNew: false },
+  { id: 9, make: "Toyota", model: "Corolla", trimOrVariant: "Hybrid", year: 2023, price: 30000, originalCurrencyCode: "USD", mileage: 18000, fuelType: "Hybrid", transmission: "Automatic", location: "Odesa, Ukraine", imageUrl: null, isNew: false },
+  { id: 10, make: "Toyota", model: "Corolla", trimOrVariant: "Hybrid", year: 2024, price: 32000, originalCurrencyCode: "USD", mileage: 19000, fuelType: "Hybrid", transmission: "Automatic", location: "Odesa, Ukraine", imageUrl: null, isNew: false },
+  { id: 11, make: "Honda", model: "Civic", trimOrVariant: "Sport", year: 2022, price: 28000, originalCurrencyCode: "USD", mileage: 21000, fuelType: "Petrol", transmission: "Manual", location: "Kyiv, Ukraine", imageUrl: null, isNew: false },
+  { id: 12, make: "Nissan", model: "Leaf", trimOrVariant: "Tekna\\Plus", year: 2021, price: 25000, originalCurrencyCode: "USD", mileage: 9000, fuelType: "Electric", transmission: "Automatic", location: "Lviv, Ukraine", imageUrl: null, isNew: false },
+  { id: 13, make: "Auto%_Group", model: "AnyXGroup", trimOrVariant: "Base", year: 2022, price: 15000, originalCurrencyCode: "USD", mileage: 5000, fuelType: "Petrol", transmission: "Manual", location: "Road\\%_Way", imageUrl: null, isNew: false },
+  { id: 14, make: "AutoZGroup", model: "Base", trimOrVariant: "RoadXQWay", year: 2022, price: 16000, originalCurrencyCode: "USD", mileage: 6000, fuelType: "Petrol", transmission: "Manual", location: "Kyiv, Ukraine", imageUrl: null, isNew: false },
+];
 
 // The complete applied-filter set: nine applied values plus a sort order that must never become
 // a chip. Every control here applies through its own real path (combobox option, Enter commit,
@@ -2978,6 +3020,285 @@ test.describe("Listings screen", () => {
 
         await clearButton.click();
         await expect(chipRow(page), `${locale.label} reset clears the chip row`).toHaveCount(0);
+      }
+    }
+  });
+
+  // --- Keyword search -------------------------------------------------------------------------
+  // The field is a draft until it is submitted explicitly, so every case below drives the real
+  // submit path (Search button or Enter) and asserts the exact listings query it produced.
+  test("search applies only on explicit submit, keeps the current results while typing, and clears on an empty submit", async ({ page }) => {
+    const allListings = createSearchFixture();
+    const requestedQueries: string[] = [];
+    await mockFilterableListingsRoutes(page, allListings, requestedQueries);
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await gotoApp(page, "/listings", ".listings-page");
+    await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
+
+    const keywordInput = page.locator("#listings-search-input");
+    const submitButton = page.getByRole("button", { name: "Search", exact: true });
+    await expect(keywordInput).toBeVisible();
+    await expect(submitButton).toBeEnabled();
+    await expect(page.locator(".result-count")).toHaveText("14 results");
+    await expect(chipRow(page)).toHaveCount(0);
+    const initialRequests = requestedQueries.length;
+
+    // Typing a draft - surrounding whitespace included - changes nothing on screen.
+    await keywordInput.click();
+    await keywordInput.fill("  corolla  ");
+    await expect(page.locator(".result-count"), "a search draft must keep the current results").toHaveText("14 results");
+    await expect(page.locator(".listing-card")).toHaveCount(8);
+    await expect(chipRow(page), "an unapplied search draft must not create a chip").toHaveCount(0);
+    expect(requestedQueries.length, "typing a search draft must not fetch listings").toBe(initialRequests);
+
+    // The Search button applies the trimmed query.
+    await submitButton.click();
+    await expect(page.locator(".result-count")).toHaveText("2 results");
+    await expect(page.locator(".model-heading")).toHaveText(["Corolla Hybrid", "Corolla Hybrid"]);
+    await expectChipTexts(page, ["Search: corolla"]);
+    await expect(keywordInput).toHaveValue("corolla");
+    expect(requestedQueries.length, "one submit fetches exactly one page").toBe(initialRequests + 1);
+    expect(Object.fromEntries(lastQuery(requestedQueries))).toEqual({ q: "corolla", page: "1", pageSize: "8" });
+
+    // Enter inside the field is the same explicit submit.
+    await keywordInput.fill("leaf");
+    await keywordInput.press("Enter");
+    await expect(page.locator(".result-count")).toHaveText("1 result");
+    await expect(page.locator(".make-label")).toHaveText(["Nissan"]);
+    expect(lastQuery(requestedQueries).get("q")).toBe("leaf");
+
+    // Submitting an empty field clears the applied query, its chip, and its draft.
+    const requestsBeforeClear = requestedQueries.length;
+    await keywordInput.fill("");
+    await keywordInput.press("Enter");
+    await expect(page.locator(".result-count")).toHaveText("14 results");
+    await expect(chipRow(page)).toHaveCount(0);
+    await expect(keywordInput).toHaveValue("");
+    expect(requestedQueries.length).toBe(requestsBeforeClear + 1);
+    expect(lastQuery(requestedQueries).has("q")).toBe(false);
+
+    // A submit that leaves the applied query unchanged never fetches.
+    const requestsAfterClear = requestedQueries.length;
+    await submitButton.click();
+    expect(requestedQueries.length, "re-submitting the same query must not fetch listings").toBe(requestsAfterClear);
+  });
+
+  test("search matches make, model, trim, and location text case-insensitively and restarts pagination on page 1", async ({ page }) => {
+    const allListings = createSearchFixture();
+    const requestedQueries: string[] = [];
+    await mockFilterableListingsRoutes(page, allListings, requestedQueries);
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await gotoApp(page, "/listings", ".listings-page");
+    await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
+
+    const keywordInput = page.locator("#listings-search-input");
+    const submitButton = page.getByRole("button", { name: "Search", exact: true });
+    await expect(page.locator(".pagination-indicator")).toHaveText("Page 1 of 2");
+    await page.getByRole("button", { name: "Next" }).click();
+    await expect(page.locator(".pagination-indicator")).toHaveText("Page 2 of 2");
+
+    const searchCases = [
+      { keyword: "TOYOTA", results: "2 results", makes: ["Toyota", "Toyota"] },
+      { keyword: "leaf", results: "1 result", makes: ["Nissan"] },
+      { keyword: "M Sport", results: "2 results", makes: ["BMW", "BMW"] },
+      { keyword: "lviv", results: "3 results", makes: ["BMW", "Kia", "Nissan"] },
+    ];
+
+    for (const searchCase of searchCases) {
+      await keywordInput.fill(searchCase.keyword);
+      await submitButton.click();
+      await expect(page.locator(".result-count"), `keyword "${searchCase.keyword}"`).toHaveText(searchCase.results);
+      await expect(page.locator(".make-label"), `keyword "${searchCase.keyword}" matches its field`).toHaveText(searchCase.makes);
+      await expect(page.locator(".pagination-indicator"), `keyword "${searchCase.keyword}" restarts on page 1`).toHaveText("Page 1 of 1");
+      expect(lastQuery(requestedQueries).get("q"), `keyword "${searchCase.keyword}" is sent trimmed`).toBe(searchCase.keyword);
+      expect(lastQuery(requestedQueries).get("page")).toBe("1");
+      await expectChipTexts(page, [`Search: ${searchCase.keyword}`], `keyword "${searchCase.keyword}" chip`);
+    }
+  });
+
+  test("search treats percent, underscore, and backslash as literal characters", async ({ page }) => {
+    const allListings = createSearchFixture();
+    const requestedQueries: string[] = [];
+    await mockFilterableListingsRoutes(page, allListings, requestedQueries);
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await gotoApp(page, "/listings", ".listings-page");
+    await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
+
+    const keywordInput = page.locator("#listings-search-input");
+    const submitButton = page.getByRole("button", { name: "Search", exact: true });
+
+    // Only the listing whose make is literally "Auto%_Group" matches; "AutoZGroup" matches only a
+    // wildcard reading of the same query.
+    await keywordInput.fill("auto%_group");
+    await submitButton.click();
+    await expect(page.locator(".result-count")).toHaveText("1 result");
+    await expect(page.locator(".make-label")).toHaveText(["Auto%_Group"]);
+    expect(requestedQueries.at(-1)).toContain("q=auto%25_group");
+    expect(lastQuery(requestedQueries).get("q")).toBe("auto%_group");
+
+    // A query that only makes sense as a wildcard matches nothing.
+    await keywordInput.fill("auto%group");
+    await submitButton.click();
+    await expect(page.locator(".browsing-feedback")).toContainText(/no results/i);
+    expect(requestedQueries.at(-1)).toContain("q=auto%25group");
+
+    await keywordInput.fill("road\\%_way");
+    await submitButton.click();
+    await expect(page.locator(".result-count")).toHaveText("1 result");
+    await expect(page.locator(".model-heading")).toHaveText(["AnyXGroup Base"]);
+    expect(requestedQueries.at(-1)).toContain("q=road%5C%25_way");
+    expect(lastQuery(requestedQueries).get("q")).toBe("road\\%_way");
+    await expectChipTexts(page, ["Search: road\\%_way"]);
+  });
+
+  test("search composes with make, model, location, and sort, and chip removal clears only the query", async ({ page }) => {
+    const allListings = createSearchFixture();
+    const requestedQueries: string[] = [];
+    await mockFilterableListingsRoutes(page, allListings, requestedQueries);
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await gotoApp(page, "/listings", ".listings-page");
+    await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
+
+    const keywordInput = page.locator("#listings-search-input");
+    const submitButton = page.getByRole("button", { name: "Search", exact: true });
+
+    await selectComboboxOption(page, page.locator("#listings-make-filter"), "Tesla");
+    await selectComboboxOption(page, page.locator("#listings-location-filter"), "Kyiv, Ukraine");
+    await expect(page.locator(".result-count")).toHaveText("3 results");
+
+    await keywordInput.fill("long");
+    await submitButton.click();
+    await expect(page.locator(".result-count")).toHaveText("2 results");
+    await expectChipTexts(page, ["Search: long", "Make: Tesla", "Location: Kyiv, Ukraine"]);
+    expect(Object.fromEntries(lastQuery(requestedQueries))).toEqual({
+      make: "Tesla", location: "Kyiv, Ukraine", q: "long", page: "1", pageSize: "8",
+    });
+
+    // Sort stays a result order: applying it keeps the query and every other filter.
+    await page.locator("#listings-sort-filter").selectOption("year-desc");
+    await expect(page.locator(".model-heading")).toHaveText(["Model Y Long Range", "Model 3 Long Range"]);
+    expect(Object.fromEntries(lastQuery(requestedQueries))).toMatchObject({
+      make: "Tesla", location: "Kyiv, Ukraine", q: "long", sort: "year-desc", page: "1",
+    });
+
+    await chipRemoveButton(page, "Remove Search filter: long").click();
+    await expect(page.locator(".result-count")).toHaveText("3 results");
+    await expect(keywordInput).toHaveValue("");
+    await expectChipTexts(page, ["Make: Tesla", "Location: Kyiv, Ukraine"]);
+    expect(lastQuery(requestedQueries).has("q")).toBe(false);
+    expect(Object.fromEntries(lastQuery(requestedQueries))).toMatchObject({
+      make: "Tesla", location: "Kyiv, Ukraine", sort: "year-desc", page: "1",
+    });
+  });
+
+  test("clear filters removes the applied query and its draft, keeps the sort, and resets to page 1", async ({ page }) => {
+    const allListings = createSearchFixture();
+    const requestedQueries: string[] = [];
+    await mockFilterableListingsRoutes(page, allListings, requestedQueries);
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await gotoApp(page, "/listings", ".listings-page");
+    await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
+
+    const keywordInput = page.locator("#listings-search-input");
+    const submitButton = page.getByRole("button", { name: "Search", exact: true });
+
+    await page.locator("#listings-sort-filter").selectOption("year-desc");
+    await page.getByRole("button", { name: "Next" }).click();
+    await expect(page.locator(".pagination-indicator")).toHaveText("Page 2 of 2");
+
+    await keywordInput.fill("corolla");
+    await submitButton.click();
+    await expect(page.locator(".pagination-indicator")).toHaveText("Page 1 of 1");
+    await page.locator("#listings-year-from").fill("2023");
+    await page.locator("#listings-year-from").press("Enter");
+    await expectChipTexts(page, ["Search: corolla", "Model year from: 2023"]);
+
+    await page.getByRole("button", { name: "Clear filters", exact: true }).click();
+    await expect(chipRow(page)).toHaveCount(0);
+    await expect(page.locator(".result-count")).toHaveText("14 results");
+    await expect(page.locator(".pagination-indicator")).toHaveText("Page 1 of 2");
+    await expect(keywordInput).toHaveValue("");
+    await expect(page.locator("#listings-year-from")).toHaveValue("");
+    await expect(page.locator("#listings-sort-filter")).toHaveValue("year-desc");
+    expect(Object.fromEntries(lastQuery(requestedQueries))).toEqual({
+      sort: "year-desc", page: "1", pageSize: "8",
+    });
+  });
+
+  test("search field, submit action, chip, and removal name are localized for EN, UK, and RU at 390px and 1440px", async ({ page }) => {
+    const allListings = createSearchFixture();
+    await mockFilterableListingsRoutes(page, allListings, []);
+
+    const locales = [
+      {
+        label: "en", preferences: DEFAULT_PREFERENCES, field: "Search listings",
+        placeholder: "Make, model, trim, or location", submit: "Search",
+        kind: "Search", remove: "Remove Search filter: lviv", clear: "Clear filters",
+      },
+      {
+        label: "uk", preferences: { Language: "uk", RegionalFormat: "uk-UA", CurrencyCode: "UAH" },
+        field: "Пошук оголошень", placeholder: "Марка, модель, комплектація або локація",
+        submit: "Пошук", kind: "Пошук", remove: "Видалити фільтр «Пошук»: lviv", clear: "Скинути фільтри",
+      },
+      {
+        label: "ru", preferences: { Language: "ru", RegionalFormat: "ru-RU", CurrencyCode: "UAH" },
+        field: "Поиск объявлений", placeholder: "Марка, модель, комплектация или локация",
+        submit: "Поиск", kind: "Поиск", remove: "Удалить фильтр «Поиск»: lviv", clear: "Сбросить фильтры",
+      },
+    ];
+
+    for (const locale of locales) {
+      for (const viewportSize of [{ width: 390, height: 844 }, { width: 1440, height: 900 }]) {
+        await page.setViewportSize(viewportSize);
+        await gotoApp(page, "/listings", ".listings-page");
+        await seedPreferences(page, locale.preferences, ".listings-page");
+
+        const keywordInput = page.locator("#listings-search-input");
+        const submitButton = page.getByRole("button", { name: locale.submit, exact: true });
+        await expect(keywordInput, `${locale.label} search accessible name`).toHaveAccessibleName(locale.field);
+        await expect(keywordInput, `${locale.label} search placeholder`).toHaveAttribute("placeholder", locale.placeholder);
+        await expect(submitButton, `${locale.label} submit action`).toBeVisible();
+
+        await keywordInput.fill("lviv");
+        await submitButton.click();
+        await expect(page.locator(".listing-card"), `${locale.label} applied search at ${viewportSize.width}px`)
+          .toHaveCount(3);
+        await expectChipTexts(page, [`${locale.kind}: lviv`], `${locale.label} search chip`);
+        await expect(chipRemoveButton(page, locale.remove), `${locale.label} chip removal name`)
+          .toHaveAccessibleName(locale.remove);
+
+        const overflow = await page.evaluate(() => Math.max(0, document.documentElement.scrollWidth - window.innerWidth));
+        expect(overflow, `${locale.label} horizontal overflow at ${viewportSize.width}px`).toBe(0);
+        const inputBox = await keywordInput.boundingBox();
+        expect(inputBox, `${locale.label} search field bounds`).not.toBeNull();
+        expect(inputBox!.x).toBeGreaterThanOrEqual(0);
+        expect(Math.ceil(inputBox!.x + inputBox!.width), `${locale.label} search field right edge`)
+          .toBeLessThanOrEqual(viewportSize.width);
+        const submitBox = await submitButton.boundingBox();
+        expect(submitBox, `${locale.label} submit action bounds`).not.toBeNull();
+        expect(Math.ceil(submitBox!.x + submitBox!.width), `${locale.label} submit action right edge`)
+          .toBeLessThanOrEqual(viewportSize.width);
+
+        if (viewportSize.width === 1440) {
+          const sortBox = await page.locator("#listings-sort-filter").boundingBox();
+          const transmissionBox = await page.locator("#listings-transmission-filter").boundingBox();
+          expect(sortBox).not.toBeNull();
+          expect(transmissionBox).not.toBeNull();
+          expect(Math.abs(inputBox!.y - sortBox!.y), `${locale.label} search aligns with sort at 1440px`)
+            .toBeLessThanOrEqual(8);
+          expect(Math.abs(transmissionBox!.y - sortBox!.y), `${locale.label} transmission stays on the first row at 1440px`)
+            .toBeLessThanOrEqual(8);
+        }
+
+        await chipRemoveButton(page, locale.remove).click();
+        await expect(chipRow(page), `${locale.label} search chip removal`).toHaveCount(0);
+        await expect(keywordInput, `${locale.label} removal clears the draft`).toHaveValue("");
+        await expect(page.locator(".listing-card"), `${locale.label} results after removal`).toHaveCount(8);
       }
     }
   });

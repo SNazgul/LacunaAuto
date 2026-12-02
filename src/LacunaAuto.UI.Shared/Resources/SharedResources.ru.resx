@@ -130,6 +130,13 @@
   <data name="AllLocations" xml:space="preserve">
     <value>Все локации</value>
   </data>
+  <!-- Listings keyword search -->
+  <data name="SearchKeyword" xml:space="preserve">
+    <value>Поиск объявлений</value>
+  </data>
+  <data name="SearchKeywordPlaceholder" xml:space="preserve">
+    <value>Марка, модель, комплектация или локация</value>
+  </data>
   <data name="AllFuelTypes" xml:space="preserve">
     <value>Все виды топлива</value>
   </data>

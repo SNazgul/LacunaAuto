@@ -23,6 +23,19 @@
             <span class="result-count">@(_isLoading ? Localizer["Loading"] : _hasError ? Localizer["ErrorLoadingContent"] : ResultCountText())</span>
         </div>
         <div class="header-controls">
+            <form class="search-filter" role="search" @onsubmit="ApplySearchQueryAsync" @onsubmit:preventDefault>
+                <label class="visually-hidden" for="listings-search-input">@Localizer["SearchKeyword"]</label>
+                <input id="listings-search-input"
+                       class="search-filter-input"
+                       type="search"
+                       autocomplete="off"
+                       aria-label="@Localizer["SearchKeyword"]"
+                       placeholder="@Localizer["SearchKeywordPlaceholder"]"
+                       value="@_searchDraft"
+                       @oninput="OnSearchDraftInput"
+                       disabled="@_isLoading" />
+                <button type="submit" class="search-submit" disabled="@_isLoading">@Localizer["Search"]</button>
+            </form>
             <div class="sort-filter">
                 <label class="visually-hidden" for="listings-sort-filter">@Localizer["SortByModelYear"]</label>
                 <select id="listings-sort-filter"
@@ -461,6 +474,8 @@
     private string _makeQuery = string.Empty;
     private string _modelQuery = string.Empty;
     private string _locationQuery = string.Empty;
+    private string _searchDraft = string.Empty;
+    private string _appliedSearch = string.Empty;
     private string _yearFromInput = string.Empty;
     private string _yearToInput = string.Empty;
     private int? _appliedYearFrom;
@@ -554,6 +569,7 @@
             var selectedModel = SelectedModelOrNull();
             var selectedSort = SelectedSortOrNull();
             var selectedLocation = SelectedLocationOrNull();
+            var selectedKeyword = SelectedSearchOrNull();
             var listingsPage = await BrowsingApi.GetListingsPageAsync(
                 selectedMake,
                 selectedModel,
@@ -567,6 +583,7 @@
                 _mileageFrom,
                 _mileageTo,
                 selectedLocation,
+                selectedKeyword,
                 request.Token);
 
             if (!IsCurrentRequest(requestVersion, request))
@@ -857,6 +874,31 @@
 
         // Selecting or clearing a location keeps make, model, year, mileage, fuel, transmission,
         // and sort exactly as applied, and always restarts the result set on page 1.
+        _currentPage = _defaultPage;
+        await LoadAsync();
+    }
+
+    // The keyword draft is pure text: typing never sends a listings request and never changes the
+    // rendered results, the applied filters, or the applied page.
+    private void OnSearchDraftInput(ChangeEventArgs args)
+    {
+        _searchDraft = args.Value?.ToString() ?? string.Empty;
+    }
+
+    // Applying or clearing a keyword is explicit (Search button or Enter in the field). The stored
+    // query is the trimmed draft, and any change restarts the result set on page 1 while every
+    // other applied filter and the current sort stay exactly as they are.
+    private async Task ApplySearchQueryAsync()
+    {
+        var nextKeyword = _searchDraft.Trim();
+        if (string.Equals(nextKeyword, _appliedSearch, StringComparison.Ordinal))
+        {
+            _searchDraft = nextKeyword;
+            return;
+        }
+
+        _appliedSearch = nextKeyword;
+        _searchDraft = nextKeyword;
         _currentPage = _defaultPage;
         await LoadAsync();
     }
@@ -1280,6 +1322,14 @@
         var selectedMake = SelectedMakeOrNull();
         var selectedModel = SelectedModelOrNull();
         var selectedLocation = SelectedLocationOrNull();
+        var selectedKeyword = SelectedSearchOrNull();
+
+        if (selectedKeyword is not null)
+        {
+            // The typed query is user text, so it is shown verbatim like make, model, and location
+            // values; only the kind label is localized.
+            chips.Add(new AppliedFilterChip(AppliedFilterKind.Search, Localizer["Search"].Value, selectedKeyword));
+        }
 
         if (selectedMake is not null)
         {
@@ -1359,6 +1409,15 @@
     {
         switch (chipKind)
         {
+            case AppliedFilterKind.Search:
+                if (SelectedSearchOrNull() is null)
+                {
+                    return;
+                }
+
+                ClearSelectedSearchFilter();
+                break;
+
             case AppliedFilterKind.Make:
                 if (!HasSelectedMake())
                 {
@@ -1469,6 +1528,7 @@
 
         ClearSelectedMakeAndModelFilter();
         ClearSelectedLocationFilter();
+        ClearSelectedSearchFilter();
         _appliedYearFrom = null;
         _appliedYearTo = null;
         _yearFromInput = string.Empty;
@@ -1500,6 +1560,14 @@
         _selectedLocation = string.Empty;
         _locationQuery = string.Empty;
         CloseLocationOptions();
+    }
+
+    // Clearing the applied keyword also clears its draft, so the field and the chip row always
+    // describe the same state.
+    private void ClearSelectedSearchFilter()
+    {
+        _appliedSearch = string.Empty;
+        _searchDraft = string.Empty;
     }
 
     private async Task GoToPreviousPage()
@@ -1582,6 +1650,11 @@
     private string? SelectedLocationOrNull()
     {
         return string.IsNullOrWhiteSpace(_selectedLocation) ? null : _selectedLocation.Trim();
+    }
+
+    private string? SelectedSearchOrNull()
+    {
+        return string.IsNullOrWhiteSpace(_appliedSearch) ? null : _appliedSearch.Trim();
     }
 
     private string? SelectedSortOrNull()
@@ -2015,6 +2088,7 @@
 
     private enum AppliedFilterKind
     {
+        Search,
         Make,
         Model,
         Location,

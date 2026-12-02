@@ -81,6 +81,81 @@
     width: 100%;
 }
 
+/* The keyword field spans the full mobile control grid so the text box stays readable;
+   the explicit submit action sits beside it instead of below it. */
+.search-filter {
+    grid-column: 1 / -1;
+    min-width: 0;
+    width: 100%;
+    display: flex;
+    align-items: flex-end;
+    gap: var(--spacing-xs);
+}
+
+.search-filter-input {
+    flex: 1 1 0;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    height: 40px;
+    background-color: var(--color-background);
+    border: 1px solid var(--color-border);
+    border-radius: 20px;
+    transition: border-color 0.2s, color 0.2s;
+    color: var(--color-text-primary);
+    padding: 0 var(--spacing-base);
+    font-size: 14px;
+    font-weight: 500;
+    line-height: normal;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    box-sizing: border-box;
+}
+
+.search-filter-input:focus {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+}
+
+.search-filter-input:not(:disabled):hover {
+    border-color: var(--color-text-secondary);
+}
+
+.search-filter-input:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.search-submit {
+    flex: 0 0 auto;
+    min-width: 76px;
+    height: 40px;
+    padding: 0 var(--spacing-base);
+    border: 1px solid var(--color-border);
+    border-radius: 20px;
+    background-color: var(--color-background-soft);
+    color: var(--color-text-primary);
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    box-sizing: border-box;
+}
+
+.search-submit:hover {
+    border-color: var(--color-text-secondary);
+}
+
+.search-submit:focus {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+}
+
+.search-submit:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
 .make-options-error {
     display: flex;
     align-items: center;
@@ -656,6 +731,12 @@
         width: clamp(136px, 15vw, 180px);
     }
 
+    .search-filter {
+        grid-column: auto;
+        width: clamp(216px, 26vw, 320px);
+        align-self: flex-start;
+    }
+
     .year-filter {
         width: clamp(140px, 21vw, 220px);
     }
@@ -727,12 +808,16 @@
 }
 
 @media (min-width: 1200px) {
+    .search-filter {
+        width: 240px;
+    }
+
     .sort-filter,
     .make-filter,
     .model-filter,
     .location-filter,
     .fuel-filter {
-        width: clamp(136px, 10.4vw, 150px);
+        width: 140px;
     }
 
     .transmission-filter {
@@ -740,7 +825,7 @@
     }
 
     .year-filter {
-        width: clamp(140px, 18vw, 220px);
+        width: 170px;
     }
 
     .listings-content {
