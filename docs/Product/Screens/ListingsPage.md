@@ -9,6 +9,8 @@ This page lets visitors narrow and page through published vehicle listings. The 
 - The model-year group has optional inclusive From/To fields. A valid bound applies on blur or Enter. An empty field removes that bound. Invalid input shows a localized error beside the fields and leaves the last applied results in place without sending a request.
 - The mileage group has optional inclusive From/To kilometer fields. A valid draft applies on blur or Enter and normalizes to an integer. Escape restores the applied values. Invalid drafts show a localized accessible error and preserve the last applied results without sending a request.
 - Fuel type and transmission are localized selectors; the unset option removes only that filter. Selecting either keeps all other applied filters.
+- Applied filters appear as removable chips between the mileage row and the results: applied make, model, location, each applied model-year bound, each applied mileage bound, fuel type, and transmission. A typed but unapplied combobox or range draft never creates a chip, and the sort selection is never a chip. Each chip shows a localized kind label with the applied value — make, model, and location values are catalog data and stay untranslated — plus a semantic remove button with a localized accessible name and keyboard support.
+- Removing one chip clears only that filter, keeps every other applied filter and the current sort, brings its own control or range field back in line with the applied state, and restarts the result set on page 1. Removing the make chip also clears the selected model, its draft, and its options; removing the model chip leaves the make applied. A localized `Clear filters` action removes every applied filter at once, keeps the sort, clears all controls and drafts, cancels any pending model-options request, and restarts on page 1. The chip row is absent while no filter is applied.
 - Every filter or sort change resets the page to 1 and preserves the other filters and sort. The page size is 8. Previous/Next controls show the filtered page count. A page made invalid by catalog shrink recovers once to the last valid page. Retry preserves the applied filters and page.
 - Loading, empty, and error states are localized in English, Ukrainian, and Russian. The controls stay inside the viewport at 390 and 1440 pixels.
 
@@ -35,4 +37,4 @@ Home (`GET /api/listings`) and details (`GET /api/listings/{id}`) do not use the
 
 ## Remaining scope
 
-Price, body type, free-text search, active-filter chips, and the full-screen filter panel are not implemented on this screen. Mileage-based sorting and filtering on Home or Details are also not implemented.
+Price, body type, free-text search, and the full-screen filter panel are not implemented on this screen. Mileage-based sorting and filtering on Home or Details are also not implemented.

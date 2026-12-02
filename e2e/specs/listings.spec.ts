@@ -370,6 +370,75 @@ const expectLastOptionHighlightedAndVisible = async (
   await expectActiveOptionVisible(page, combobox, listboxSelector);
 };
 
+// --- Applied-filter chips -------------------------------------------------------------
+// Chips exist only for filters that are part of the applied request, so these helpers assert
+// both the rendered chip row and the exact listings query that a chip action produced.
+const chipRow = (page: Page): Locator => page.locator(".applied-filters");
+const chipTexts = (page: Page): Locator => page.locator(".filter-chip-text");
+const chipRemoveButton = (page: Page, accessibleName: string): Locator =>
+  page.getByRole("button", { name: accessibleName, exact: true });
+const lastQuery = (queries: string[]): URLSearchParams => new URLSearchParams(queries.at(-1) ?? "");
+
+// A chip renders its localized kind label and the applied value in two spans, so chip text is
+// compared with the separator normalized instead of depending on how the markup splits them.
+const squashChipText = (value: string): string => normalizeSpaces(value).replace(/\s*:\s*/g, ":");
+const expectChipTexts = async (page: Page, expected: string[], message = "applied filter chips") => {
+  const actual = (await chipTexts(page).allInnerTexts()).map(squashChipText);
+  expect(actual, message).toEqual(expected.map(squashChipText));
+};
+
+// 40 listings in which every filter excludes a different slice of the catalog: make/model,
+// location, both year bounds, both mileage bounds, fuel, and transmission all stay independent,
+// so applying the whole set still leaves two result pages and removing one bound visibly
+// widens the result set. The chip tests rely on these counts: all nine applied filters match 9
+// listings, dropping mileage-to matches 13, dropping fuel as well matches 17, and clearing every
+// filter matches all 40.
+const createChipFixture = (): ListingCard[] =>
+  Array.from({ length: 40 }, (_, index): ListingCard => {
+    const id = index + 1;
+    return {
+      id,
+      make: id % 10 === 0 ? "BMW" : "Tesla",
+      model: id % 9 === 0 ? "Model Y" : "Model 3",
+      trimOrVariant: "Base",
+      year: 2000 + id,
+      price: 20000 + id,
+      originalCurrencyCode: "USD",
+      mileage: ((id * 3) % 25 + 1) * 1000,
+      fuelType: id % 7 === 0 ? "Petrol" : "Electric",
+      transmission: id % 5 === 0 ? "Manual" : "Automatic",
+      location: id % 11 === 0 ? "Lviv, Ukraine" : "Kyiv, Ukraine",
+      imageUrl: null,
+      isNew: false,
+    };
+  });
+
+// The complete applied-filter set: nine applied values plus a sort order that must never become
+// a chip. Every control here applies through its own real path (combobox option, Enter commit,
+// or select change).
+const applyEveryFilter = async (page: Page): Promise<void> => {
+  await selectComboboxOption(page, page.locator("#listings-make-filter"), "Tesla");
+  await selectComboboxOption(page, page.locator("#listings-model-filter"), "Model 3");
+  await page.locator("#listings-sort-filter").selectOption("year-desc");
+  await page.locator("#listings-year-from").fill("2003");
+  await page.locator("#listings-year-from").press("Enter");
+  await page.locator("#listings-year-to").fill("2032");
+  await page.locator("#listings-year-to").press("Enter");
+  await page.locator("#listings-mileage-from").fill("5000");
+  await page.locator("#listings-mileage-from").press("Enter");
+  await page.locator("#listings-mileage-to").fill("20000");
+  await page.locator("#listings-mileage-to").press("Enter");
+  await page.locator("#listings-fuel-filter").selectOption("Electric");
+  await page.locator("#listings-transmission-filter").selectOption("Automatic");
+  await selectComboboxOption(page, page.locator("#listings-location-filter"), "Kyiv, Ukraine");
+};
+
+const applyMakeModelLocation = async (page: Page): Promise<void> => {
+  await selectComboboxOption(page, page.locator("#listings-make-filter"), "Tesla");
+  await selectComboboxOption(page, page.locator("#listings-model-filter"), "Model 3");
+  await selectComboboxOption(page, page.locator("#listings-location-filter"), "Kyiv, Ukraine");
+};
+
 test.describe("Listings screen", () => {
   test("header shows result count and default sort selector", async ({ page }) => {
     await gotoApp(page, "/listings", ".listings-page");
@@ -2555,6 +2624,361 @@ test.describe("Listings screen", () => {
       await expect(page.locator(".location-options-status")).toHaveText(locale.empty);
       await expect(page.locator(".location-options-error")).toHaveCount(0);
       await expect(page.locator(".listing-card")).toHaveCount(2);
+    }
+  });
+
+  test("chips mirror applied filters only, while drafts and sorting never create a chip", async ({ page }) => {
+    const allListings = createChipFixture();
+    const requestedQueries: string[] = [];
+    await mockFilterableListingsRoutes(page, allListings, requestedQueries);
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await gotoApp(page, "/listings", ".listings-page");
+    await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
+
+    await expect(chipRow(page)).toHaveCount(0);
+    await expect(chipTexts(page)).toHaveCount(0);
+
+    // Sorting is a result order, not an applied filter: it must never produce a chip.
+    await page.locator("#listings-sort-filter").selectOption("year-desc");
+    await expect(chipRow(page)).toHaveCount(0);
+    await expect(page.locator("#listings-sort-filter")).toHaveValue("year-desc");
+
+    const makeFilter = page.locator("#listings-make-filter");
+    await selectComboboxOption(page, makeFilter, "Tesla");
+    await expectChipTexts(page, ["Make: Tesla"]);
+
+    // Typing narrows suggestions only. An unapplied combobox draft creates no chip and no request.
+    const requestsAfterMake = requestedQueries.length;
+    await makeFilter.click();
+    await makeFilter.fill("BMW");
+    await expectChipTexts(page, ["Make: Tesla"]);
+    expect(requestedQueries.length, "a make draft must not fetch listings").toBe(requestsAfterMake);
+    await makeFilter.press("Escape");
+    await expect(makeFilter).toHaveValue("Tesla");
+
+    const modelFilter = page.locator("#listings-model-filter");
+    await modelFilter.click();
+    await modelFilter.fill("Model Y");
+    await expectChipTexts(page, ["Make: Tesla"], "a model draft must not create a model chip");
+    expect(requestedQueries.length).toBe(requestsAfterMake);
+    await modelFilter.press("Escape");
+    await expect(modelFilter).toHaveValue("");
+
+    const locationFilter = page.locator("#listings-location-filter");
+    await locationFilter.click();
+    await locationFilter.fill("Lviv");
+    await expectChipTexts(page, ["Make: Tesla"], "a location draft must not create a location chip");
+    expect(requestedQueries.length).toBe(requestsAfterMake);
+    await locationFilter.press("Escape");
+
+    // A typed range bound applies on Enter only, so the chip appears exactly when it is applied.
+    await page.locator("#listings-year-from").fill("2003");
+    await expectChipTexts(page, ["Make: Tesla"]);
+    expect(requestedQueries.length).toBe(requestsAfterMake);
+    await page.locator("#listings-year-from").press("Enter");
+    await expectChipTexts(page, ["Make: Tesla", "Model year from: 2003"]);
+    expect(requestedQueries.length).toBe(requestsAfterMake + 1);
+
+    // An invalid mileage draft shows its localized error and never becomes a chip or a request.
+    await page.locator("#listings-mileage-from").fill("abc");
+    await page.locator("#listings-mileage-from").press("Enter");
+    await expect(page.locator("#listings-mileage-error")).toBeVisible();
+    await expectChipTexts(page, ["Make: Tesla", "Model year from: 2003"]);
+    expect(requestedQueries.length, "invalid mileage input must not fetch listings").toBe(requestsAfterMake + 1);
+    await page.locator("#listings-mileage-from").fill("");
+    await page.locator("#listings-mileage-from").press("Enter");
+    await expect(page.locator("#listings-mileage-error")).toHaveCount(0);
+
+    // Removing the applied bound clears its chip and its control, and leaves no chip row behind
+    // once the last applied filter is gone.
+    await chipRemoveButton(page, "Remove Model year from filter: 2003").click();
+    await expect(page.locator("#listings-year-from")).toHaveValue("");
+    await chipRemoveButton(page, "Remove Make filter: Tesla").click();
+    await expect(chipRow(page)).toHaveCount(0);
+    await expect(makeFilter).toHaveValue("");
+    await expect(page.locator("#listings-sort-filter")).toHaveValue("year-desc");
+  });
+
+  test("removing a chip clears only that filter, keeps the others and the sort, and restarts on page 1", async ({ page }) => {
+    const allListings = createChipFixture();
+    const requestedQueries: string[] = [];
+    await mockFilterableListingsRoutes(page, allListings, requestedQueries);
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await gotoApp(page, "/listings", ".listings-page");
+    await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
+    await applyEveryFilter(page);
+
+    await expect(page.locator(".result-count")).toHaveText("9 results");
+    await expectChipTexts(page, [
+      "Make: Tesla",
+      "Model: Model 3",
+      "Location: Kyiv, Ukraine",
+      "Model year from: 2003",
+      "Model year to: 2032",
+      "Mileage from (km): 5000",
+      "Mileage to (km): 20000",
+      "Fuel: Electric",
+      "Transmission: Automatic",
+    ]);
+    await expect(page.locator(".pagination-indicator")).toHaveText("Page 1 of 2");
+    await page.getByRole("button", { name: "Next" }).click();
+    await expect(page.locator(".pagination-indicator")).toHaveText("Page 2 of 2");
+    const requestsBeforeRemoval = requestedQueries.length;
+    const initialUrl = page.url();
+
+    await chipRemoveButton(page, "Remove Mileage to (km) filter: 20000").click();
+    await expect(page.locator(".result-count")).toHaveText("13 results");
+    await expect(page.locator(".listing-card")).toHaveCount(8);
+    await expect(page.locator(".pagination-indicator")).toHaveText("Page 1 of 2");
+    await expect(page.locator("#listings-mileage-to")).toHaveValue("");
+    await expect(page.locator("#listings-mileage-from")).toHaveValue("5000");
+    expect(requestedQueries.length, "one chip removal fetches exactly one page").toBe(requestsBeforeRemoval + 1);
+    expect(Object.fromEntries(lastQuery(requestedQueries))).toEqual({
+      make: "Tesla", model: "Model 3", sort: "year-desc", yearFrom: "2003", yearTo: "2032",
+      mileageFrom: "5000", fuelType: "Electric", transmission: "Automatic",
+      location: "Kyiv, Ukraine", page: "1", pageSize: "8",
+    });
+
+    // Keyboard activation of the remove button behaves exactly like a click.
+    const fuelRemove = chipRemoveButton(page, "Remove Fuel filter: Electric");
+    await expect(fuelRemove).toHaveAccessibleName("Remove Fuel filter: Electric");
+    await fuelRemove.focus();
+    await page.keyboard.press("Enter");
+    // Dropping the fuel bound adds back exactly the four Petrol listings the other applied filters
+    // keep (id 7, 14, 21, 28), so 13 becomes 17 and 17 spans three result pages.
+    await expect(page.locator(".result-count")).toHaveText("17 results");
+    await expect(page.locator(".pagination-indicator")).toHaveText("Page 1 of 3");
+    await expect(page.locator("#listings-fuel-filter")).toHaveValue("");
+    expect(lastQuery(requestedQueries).has("fuelType")).toBe(false);
+    expect(Object.fromEntries(lastQuery(requestedQueries))).toMatchObject({
+      make: "Tesla", model: "Model 3", sort: "year-desc", yearFrom: "2003", yearTo: "2032",
+      mileageFrom: "5000", transmission: "Automatic", location: "Kyiv, Ukraine", page: "1",
+    });
+    await expect(page.locator("#listings-transmission-filter")).toHaveValue("Automatic");
+
+    await chipRemoveButton(page, "Remove Model year to filter: 2032").click();
+    await expect(page.locator("#listings-year-to")).toHaveValue("");
+    await expect(page.locator("#listings-year-from")).toHaveValue("2003");
+    expect(lastQuery(requestedQueries).has("yearTo")).toBe(false);
+    expect(Object.fromEntries(lastQuery(requestedQueries))).toMatchObject({
+      make: "Tesla", model: "Model 3", sort: "year-desc", yearFrom: "2003",
+      mileageFrom: "5000", transmission: "Automatic", location: "Kyiv, Ukraine", page: "1",
+    });
+
+    await chipRemoveButton(page, "Remove Location filter: Kyiv, Ukraine").click();
+    await expect(page.locator("#listings-location-filter")).toHaveValue("");
+    expect(lastQuery(requestedQueries).has("location")).toBe(false);
+    expect(Object.fromEntries(lastQuery(requestedQueries))).toMatchObject({
+      make: "Tesla", model: "Model 3", sort: "year-desc", yearFrom: "2003",
+      mileageFrom: "5000", transmission: "Automatic", page: "1",
+    });
+    await expectChipTexts(page, [
+      "Make: Tesla",
+      "Model: Model 3",
+      "Model year from: 2003",
+      "Mileage from (km): 5000",
+      "Transmission: Automatic",
+    ]);
+    await expect(page.locator("#listings-sort-filter")).toHaveValue("year-desc");
+    expect(page.url(), "chip removal stays on the listings route").toBe(initialUrl);
+  });
+
+  test("the make chip also removes the model chip and control, while the model chip leaves make applied", async ({ page }) => {
+    const allListings = createChipFixture();
+    const requestedQueries: string[] = [];
+    await mockFilterableListingsRoutes(page, allListings, requestedQueries);
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await gotoApp(page, "/listings", ".listings-page");
+    await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
+    await applyMakeModelLocation(page);
+
+    await expectChipTexts(page, ["Make: Tesla", "Model: Model 3", "Location: Kyiv, Ukraine"]);
+
+    await chipRemoveButton(page, "Remove Model filter: Model 3").click();
+    await expectChipTexts(page, ["Make: Tesla", "Location: Kyiv, Ukraine"]);
+    await expect(page.locator("#listings-model-filter")).toHaveValue("");
+    expect(lastQuery(requestedQueries).has("model")).toBe(false);
+    expect(Object.fromEntries(lastQuery(requestedQueries))).toMatchObject({
+      make: "Tesla", location: "Kyiv, Ukraine", page: "1",
+    });
+
+    // The make stays applied, so its model options stay selectable and a new model can be applied.
+    await selectComboboxOption(page, page.locator("#listings-model-filter"), "Model Y");
+    await expectChipTexts(page, ["Make: Tesla", "Model: Model Y", "Location: Kyiv, Ukraine"]);
+    expect(lastQuery(requestedQueries).get("model")).toBe("Model Y");
+
+    await chipRemoveButton(page, "Remove Make filter: Tesla").click();
+    await expectChipTexts(page, ["Location: Kyiv, Ukraine"]);
+    await expect(page.locator("#listings-make-filter")).toHaveValue("");
+    await expect(page.locator("#listings-model-filter"), "clearing make clears the model control").toHaveCount(0);
+    expect(lastQuery(requestedQueries).has("make")).toBe(false);
+    expect(lastQuery(requestedQueries).has("model")).toBe(false);
+    expect(Object.fromEntries(lastQuery(requestedQueries))).toMatchObject({
+      location: "Kyiv, Ukraine", page: "1",
+    });
+  });
+
+  test("clear filters removes every applied filter, keeps the sort, and resets to page 1", async ({ page }) => {
+    const allListings = createChipFixture();
+    const requestedQueries: string[] = [];
+    await mockFilterableListingsRoutes(page, allListings, requestedQueries);
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await gotoApp(page, "/listings", ".listings-page");
+    await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
+    await applyEveryFilter(page);
+
+    await page.getByRole("button", { name: "Next" }).click();
+    await expect(page.locator(".pagination-indicator")).toHaveText("Page 2 of 2");
+    const requestsBeforeReset = requestedQueries.length;
+
+    await page.getByRole("button", { name: "Clear filters", exact: true }).click();
+    await expect(chipRow(page)).toHaveCount(0);
+    await expect(chipTexts(page)).toHaveCount(0);
+    await expect(page.locator(".result-count")).toHaveText("40 results");
+    await expect(page.locator(".pagination-indicator")).toHaveText("Page 1 of 5");
+    expect(requestedQueries.length, "one reset fetches exactly one page").toBe(requestsBeforeReset + 1);
+    expect(Object.fromEntries(lastQuery(requestedQueries))).toEqual({
+      sort: "year-desc", page: "1", pageSize: "8",
+    });
+    await expect(page.locator("#listings-sort-filter")).toHaveValue("year-desc");
+    await expect(page.locator("#listings-make-filter")).toHaveValue("");
+    await expect(page.locator("#listings-model-filter")).toHaveCount(0);
+    await expect(page.locator("#listings-location-filter")).toHaveValue("");
+    await expect(page.locator("#listings-year-from")).toHaveValue("");
+    await expect(page.locator("#listings-year-to")).toHaveValue("");
+    await expect(page.locator("#listings-mileage-from")).toHaveValue("");
+    await expect(page.locator("#listings-mileage-to")).toHaveValue("");
+    await expect(page.locator("#listings-fuel-filter")).toHaveValue("");
+    await expect(page.locator("#listings-transmission-filter")).toHaveValue("");
+  });
+
+  test("removing the make chip during a pending model-options request leaves no stale model state", async ({ page }) => {
+    const allListings = createChipFixture();
+    const requestedQueries: string[] = [];
+    let modelOptionRequests = 0;
+
+    await page.route("**/api/listings/makes", route => route.fulfill({ json: createMakeOptions(allListings) }));
+    await mockLocationOptions(page, allListings);
+    await page.route("**/api/listings/models*", async route => {
+      modelOptionRequests++;
+      // The options stay in flight long enough for the make chip to be removed first.
+      await new Promise(resolve => setTimeout(resolve, 1500));
+      await routeModelOptions(route, allListings);
+    });
+    await page.route("**/api/listings/page*", async route => {
+      const url = new URL(route.request().url());
+      requestedQueries.push(url.searchParams.toString());
+      const make = normalizeFilter(url.searchParams.get("make"));
+      const model = normalizeFilter(url.searchParams.get("model"));
+      const sort = url.searchParams.get("sort");
+      const pageNumber = Number(url.searchParams.get("page") ?? "1");
+      const filtered = orderListings(selectByMakeAndModel(allListings, make, model), sort);
+      await route.fulfill({ json: createPagedResponse(filtered, pageNumber, PAGE_SIZE) });
+    });
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await gotoApp(page, "/listings", ".listings-page");
+    await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
+
+    await selectComboboxOption(page, page.locator("#listings-make-filter"), "Tesla");
+    await expect(page.locator("#listings-model-filter")).toBeVisible();
+    await expectChipTexts(page, ["Make: Tesla"]);
+    expect(modelOptionRequests).toBe(1);
+
+    await chipRemoveButton(page, "Remove Make filter: Tesla").click();
+    await expect(chipRow(page)).toHaveCount(0);
+    await expect(page.locator("#listings-model-filter")).toHaveCount(0);
+    const queriesAfterRemoval = requestedQueries.length;
+    expect(Object.fromEntries(lastQuery(requestedQueries))).toEqual({ page: "1", pageSize: "8" });
+
+    // After the delayed options response window passes, the stale response must not restore any
+    // model control, model chip, or extra listings request.
+    await page.waitForTimeout(2000);
+    await expect(page.locator("#listings-model-filter")).toHaveCount(0);
+    await expect(chipRow(page)).toHaveCount(0);
+    expect(requestedQueries.length, "a stale model-options response must not refetch listings").toBe(queriesAfterRemoval);
+    expect(lastQuery(requestedQueries).has("model")).toBe(false);
+  });
+
+  test("chip labels, remove names, and the reset action are localized for EN, UK, and RU at 390px and 1440px", async ({ page }) => {
+    const allListings = createChipFixture();
+    await mockFilterableListingsRoutes(page, allListings, []);
+
+    const locales = [
+      {
+        label: "en", preferences: DEFAULT_PREFERENCES, group: "Applied filters", clear: "Clear filters",
+        removeName: (kind: string, value: string) => `Remove ${kind} filter: ${value}`,
+        kinds: ["Make", "Model", "Location", "Model year from", "Model year to", "Mileage from (km)", "Mileage to (km)", "Fuel", "Transmission"],
+        values: ["Tesla", "Model 3", "Kyiv, Ukraine", "2003", "2032", "5000", "20000", "Electric", "Automatic"],
+      },
+      {
+        label: "uk", preferences: { Language: "uk", RegionalFormat: "uk-UA", CurrencyCode: "UAH" },
+        group: "Застосовані фільтри", clear: "Скинути фільтри",
+        removeName: (kind: string, value: string) => `Видалити фільтр «${kind}»: ${value}`,
+        kinds: ["Марка", "Модель", "Локація", "Рік випуску від", "Рік випуску до", "Пробіг від (км)", "Пробіг до (км)", "Паливо", "Коробка"],
+        values: ["Tesla", "Model 3", "Kyiv, Ukraine", "2003", "2032", "5000", "20000", "Електро", "Автомат"],
+      },
+      {
+        label: "ru", preferences: { Language: "ru", RegionalFormat: "ru-RU", CurrencyCode: "UAH" },
+        group: "Применённые фильтры", clear: "Сбросить фильтры",
+        removeName: (kind: string, value: string) => `Удалить фильтр «${kind}»: ${value}`,
+        kinds: ["Марка", "Модель", "Локация", "Год выпуска от", "Год выпуска до", "Пробег от (км)", "Пробег до (км)", "Топливо", "Коробка"],
+        values: ["Tesla", "Model 3", "Kyiv, Ukraine", "2003", "2032", "5000", "20000", "Электро", "Автомат"],
+      },
+    ];
+
+    for (const locale of locales) {
+      for (const viewportSize of [{ width: 390, height: 844 }, { width: 1440, height: 900 }]) {
+        await page.setViewportSize(viewportSize);
+        await gotoApp(page, "/listings", ".listings-page");
+        await seedPreferences(page, locale.preferences, ".listings-page");
+        await applyEveryFilter(page);
+
+        await expect(page.getByRole("group", { name: locale.group }), `${locale.label} chip group`).toBeVisible();
+        const expectedChips = locale.kinds.map((kind, index) => `${kind}: ${locale.values[index]}`);
+        await expectChipTexts(page, expectedChips, `${locale.label} chip labels at ${viewportSize.width}px`);
+        await expect(page.locator(".filter-chip-value"), `${locale.label} data values stay untranslated`)
+          .toHaveText(["Tesla", "Model 3", "Kyiv, Ukraine", "2003", "2032", "5000", "20000", locale.values[7], locale.values[8]]);
+
+        for (let index = 0; index < locale.kinds.length; index++) {
+          await expect(
+            chipRemoveButton(page, locale.removeName(locale.kinds[index], locale.values[index])),
+            `${locale.label} remove name for ${locale.kinds[index]}`,
+          ).toHaveCount(1);
+        }
+
+        const clearButton = page.getByRole("button", { name: locale.clear, exact: true });
+        await expect(clearButton, `${locale.label} reset action`).toBeVisible();
+
+        // Chips wrap instead of widening the document, at mobile and desktop widths.
+        const overflow = await page.evaluate(() => Math.max(0, document.documentElement.scrollWidth - window.innerWidth));
+        expect(overflow, `${locale.label} horizontal overflow at ${viewportSize.width}px`).toBe(0);
+
+        // Playwright 1.64.1 has no allBoundingBoxes(), so each chip is measured with the supported
+        // per-element boundingBox(); it resolves to null when a chip is detached or hidden.
+        const chips = page.locator(".filter-chip");
+        await expect(chips, `${locale.label} chip count at ${viewportSize.width}px`)
+          .toHaveCount(locale.kinds.length);
+        for (let index = 0; index < locale.kinds.length; index++) {
+          const box = await chips.nth(index).boundingBox();
+          expect(box, `${locale.label} chip ${index} bounds at ${viewportSize.width}px`).not.toBeNull();
+          expect(box!.x, `${locale.label} chip left edge at ${viewportSize.width}px`).toBeGreaterThanOrEqual(0);
+          expect(Math.ceil(box!.x + box!.width), `${locale.label} chip right edge at ${viewportSize.width}px`)
+            .toBeLessThanOrEqual(viewportSize.width);
+          expect(box!.height, `${locale.label} chip height at ${viewportSize.width}px`).toBeGreaterThanOrEqual(28);
+        }
+        const clearBox = await clearButton.boundingBox();
+        expect(clearBox, `${locale.label} reset action bounds`).not.toBeNull();
+        expect(Math.ceil(clearBox!.x + clearBox!.width), `${locale.label} reset action right edge`)
+          .toBeLessThanOrEqual(viewportSize.width);
+
+        await clearButton.click();
+        await expect(chipRow(page), `${locale.label} reset clears the chip row`).toHaveCount(0);
+      }
     }
   });
 });

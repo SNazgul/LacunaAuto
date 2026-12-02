@@ -9,6 +9,7 @@ Continue milestone 2 browsing from the verified combined catalog filters, includ
 - [x] Integrate make/model, model-year range, mileage range, fuel type, transmission, sorting, and pagination through the UI, Web proxy, API, and published-only query.
 - [x] Integrate the optional full-text location selector and filter through the UI, Web proxy, API, and published-only query.
 - [x] Verify combined filtering before count and paging, validation responses, localization, browser behavior, and 390/1440 px layouts.
+- [x] Verify removable applied-filter chips and the localized clear-filters action on `/listings` in the browser at 390 and 1440 px.
 
 Keep the next change as a small end-to-end slice. Authentication, listing management, photo upload/storage, chat, and Hybrid work remain separate.
 
@@ -17,6 +18,12 @@ Keep the next change as a small end-to-end slice. Authentication, listing manage
 Choose the next agreed browsing behavior from the product roadmap. Keep prices in each listing's original currency until real conversion is explicitly implemented.
 
 ## Recently Completed
+
+- Listings applied-filter chips verified on 2026-12-02 on `codex/listing-active-filters-cli`.
+  - The row above results shows only applied make, model, location, individual year and mileage bounds, fuel, and transmission. Unapplied drafts and sort have no chip. EN/UK/RU kind labels and remove-button names are localized; make, model, and location values remain catalog data.
+  - Removing a chip preserves other filters and sort and requests page 1. Removing make also clears model and pending model options; removing model keeps make. `Clear filters` removes all applied filters and drafts, preserves sort, and requests page 1.
+  - Six focused Playwright tests passed **6/6** on a local Windows Development host. They cover applied-versus-draft state, keyboard removal, individual removal, make/model dependency, reset, pending model-options response, EN/UK/RU labels and accessible names, and viewport bounds at 390/1440 px. The rendered page with all nine chips was visually inspected at both widths with styles applied, wrapping chips, and zero document horizontal overflow.
+  - A clean Windows Web build passed with three pre-existing IDE0040 warnings in `IUserPreferencesService.cs`; UI.Shared tests passed **107/107**. Full-solution restore, build, and test still fail with the existing missing `maui-android` workload (`NETSDK1147`).
 
 - Public listings location filter verified on 2026-12-01.
   - `GET /api/listings/locations` returns sorted, case-insensitively distinct, trimmed, nonblank locations from published listings independently of page filters. `GET /api/listings/page?location=...` matches the full location after trimming the request and stored text, without regard to case; SQL wildcard characters are literal. The predicate combines with existing filters before count and paging.
