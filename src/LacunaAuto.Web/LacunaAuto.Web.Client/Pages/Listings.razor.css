@@ -81,6 +81,81 @@
     width: 100%;
 }
 
+/* The keyword field spans the full mobile control grid so the text box stays readable;
+   the explicit submit action sits beside it instead of below it. */
+.search-filter {
+    grid-column: 1 / -1;
+    min-width: 0;
+    width: 100%;
+    display: flex;
+    align-items: flex-end;
+    gap: var(--spacing-xs);
+}
+
+.search-filter-input {
+    flex: 1 1 0;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    height: 40px;
+    background-color: var(--color-background);
+    border: 1px solid var(--color-border);
+    border-radius: 20px;
+    transition: border-color 0.2s, color 0.2s;
+    color: var(--color-text-primary);
+    padding: 0 var(--spacing-base);
+    font-size: 14px;
+    font-weight: 500;
+    line-height: normal;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    box-sizing: border-box;
+}
+
+.search-filter-input:focus {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+}
+
+.search-filter-input:not(:disabled):hover {
+    border-color: var(--color-text-secondary);
+}
+
+.search-filter-input:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.search-submit {
+    flex: 0 0 auto;
+    min-width: 76px;
+    height: 40px;
+    padding: 0 var(--spacing-base);
+    border: 1px solid var(--color-border);
+    border-radius: 20px;
+    background-color: var(--color-background-soft);
+    color: var(--color-text-primary);
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    box-sizing: border-box;
+}
+
+.search-submit:hover {
+    border-color: var(--color-text-secondary);
+}
+
+.search-submit:focus {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+}
+
+.search-submit:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
 .make-options-error {
     display: flex;
     align-items: center;
@@ -404,6 +479,142 @@
     color: var(--color-accent);
 }
 
+.applied-filters {
+    width: 100%;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--spacing-xs);
+    padding: var(--spacing-sm) var(--spacing-base) 0;
+    background-color: var(--color-background);
+    border-bottom: 1px solid var(--color-border);
+}
+
+.applied-filters-label {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--color-text-secondary);
+}
+
+.applied-filter-chips {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--spacing-xs);
+    width: 100%;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.filter-chip {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    max-width: 100%;
+    min-width: 0;
+    min-height: 32px;
+    box-sizing: border-box;
+    padding: 2px 4px 2px 10px;
+    border: 1px solid var(--color-border);
+    border-radius: 16px;
+    background-color: var(--color-background-soft);
+}
+
+.filter-chip-text {
+    display: flex;
+    align-items: baseline;
+    gap: 4px;
+    min-width: 0;
+    overflow: hidden;
+}
+
+.filter-chip-kind {
+    flex: 0 1 auto;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--color-text-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.filter-chip-value {
+    flex: 0 1 auto;
+    min-width: 0;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--color-text-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.filter-chip-remove {
+    flex: 0 0 auto;
+    width: 28px;
+    height: 28px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: none;
+    color: var(--color-text-primary);
+    cursor: pointer;
+    transition: background-color 0.2s;
+}
+
+.filter-chip-remove:hover {
+    background-color: var(--color-background);
+}
+
+.filter-chip-remove:focus {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+}
+
+.filter-chip-remove:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.filter-chip-remove svg {
+    width: 14px;
+    height: 14px;
+    stroke: currentColor;
+    fill: none;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    display: block;
+}
+
+.clear-filters-button {
+    min-height: 32px;
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--color-accent);
+    font-size: 13px;
+    font-weight: 600;
+    text-decoration: underline;
+    cursor: pointer;
+}
+
+.clear-filters-button:focus {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+}
+
+.clear-filters-button:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+}
+
 .listings-content {
     padding: var(--spacing-base);
     display: flex;
@@ -520,6 +731,12 @@
         width: clamp(136px, 15vw, 180px);
     }
 
+    .search-filter {
+        grid-column: auto;
+        width: clamp(216px, 26vw, 320px);
+        align-self: flex-start;
+    }
+
     .year-filter {
         width: clamp(140px, 21vw, 220px);
     }
@@ -541,6 +758,30 @@
     .mileage-filter-input {
         flex: 0 0 auto;
         width: clamp(120px, 16vw, 180px);
+    }
+
+    .applied-filters {
+        width: min(calc(100% - (var(--spacing-base) * 2)), 1240px);
+        margin: 0 auto;
+        flex-direction: row;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: var(--spacing-sm);
+        padding: var(--spacing-md) var(--spacing-base) 0;
+    }
+
+    .applied-filters-label {
+        flex: 0 0 auto;
+    }
+
+    .applied-filter-chips {
+        flex: 1 1 240px;
+        width: auto;
+    }
+
+    .clear-filters-button {
+        flex: 0 0 auto;
+        margin-left: auto;
     }
 
     .pagination-controls {
@@ -567,12 +808,16 @@
 }
 
 @media (min-width: 1200px) {
+    .search-filter {
+        width: 240px;
+    }
+
     .sort-filter,
     .make-filter,
     .model-filter,
     .location-filter,
     .fuel-filter {
-        width: clamp(136px, 10.4vw, 150px);
+        width: 140px;
     }
 
     .transmission-filter {
@@ -580,7 +825,7 @@
     }
 
     .year-filter {
-        width: clamp(140px, 18vw, 220px);
+        width: 170px;
     }
 
     .listings-content {

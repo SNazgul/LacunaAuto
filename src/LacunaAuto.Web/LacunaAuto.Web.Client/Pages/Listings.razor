@@ -23,6 +23,19 @@
             <span class="result-count">@(_isLoading ? Localizer["Loading"] : _hasError ? Localizer["ErrorLoadingContent"] : ResultCountText())</span>
         </div>
         <div class="header-controls">
+            <form class="search-filter" role="search" @onsubmit="ApplySearchQueryAsync" @onsubmit:preventDefault>
+                <label class="visually-hidden" for="listings-search-input">@Localizer["SearchKeyword"]</label>
+                <input id="listings-search-input"
+                       class="search-filter-input"
+                       type="search"
+                       autocomplete="off"
+                       aria-label="@Localizer["SearchKeyword"]"
+                       placeholder="@Localizer["SearchKeywordPlaceholder"]"
+                       value="@_searchDraft"
+                       @oninput="OnSearchDraftInput"
+                       disabled="@_isLoading" />
+                <button type="submit" class="search-submit" disabled="@_isLoading">@Localizer["Search"]</button>
+            </form>
             <div class="sort-filter">
                 <label class="visually-hidden" for="listings-sort-filter">@Localizer["SortByModelYear"]</label>
                 <select id="listings-sort-filter"
@@ -349,6 +362,42 @@
         }
     </div>
 
+    @{
+        var appliedChips = GetAppliedFilterChips();
+    }
+    @if (appliedChips.Count > 0)
+    {
+        <div class="applied-filters" role="group" aria-labelledby="listings-applied-filters-label">
+            <span class="applied-filters-label" id="listings-applied-filters-label">@Localizer["AppliedFilters"]</span>
+            <ul class="applied-filter-chips">
+                @foreach (var chip in appliedChips)
+                {
+                    <li class="filter-chip">
+                        <span class="filter-chip-text">
+                            <span class="filter-chip-kind">@($"{chip.KindLabel}:")</span>
+                            <span class="filter-chip-value">@chip.ValueText</span>
+                        </span>
+                        <button type="button"
+                                class="filter-chip-remove"
+                                aria-label="@RemoveFilterChipAriaText(chip)"
+                                disabled="@_isLoading"
+                                @onclick="() => RemoveAppliedFilterChipAsync(chip.Kind)">
+                            <svg viewBox="0 0 24 24" aria-hidden="true">
+                                <path d="M6 6L12 12L18 6M18 18L12 12L6 18" />
+                            </svg>
+                        </button>
+                    </li>
+                }
+            </ul>
+            <button type="button"
+                    class="clear-filters-button"
+                    disabled="@_isLoading"
+                    @onclick="ClearAllAppliedFiltersAsync">
+                @Localizer["ClearFilters"]
+            </button>
+        </div>
+    }
+
     <div class="listings-content" role="region" aria-labelledby="listings-results-heading">
         <h2 id="listings-results-heading" class="visually-hidden" tabindex="-1" @ref="_resultsHeading">@Localizer["Results"]</h2>
         @if (_isLoading)
@@ -425,6 +474,8 @@
     private string _makeQuery = string.Empty;
     private string _modelQuery = string.Empty;
     private string _locationQuery = string.Empty;
+    private string _searchDraft = string.Empty;
+    private string _appliedSearch = string.Empty;
     private string _yearFromInput = string.Empty;
     private string _yearToInput = string.Empty;
     private int? _appliedYearFrom;
@@ -518,6 +569,7 @@
             var selectedModel = SelectedModelOrNull();
             var selectedSort = SelectedSortOrNull();
             var selectedLocation = SelectedLocationOrNull();
+            var selectedKeyword = SelectedSearchOrNull();
             var listingsPage = await BrowsingApi.GetListingsPageAsync(
                 selectedMake,
                 selectedModel,
@@ -531,6 +583,7 @@
                 _mileageFrom,
                 _mileageTo,
                 selectedLocation,
+                selectedKeyword,
                 request.Token);
 
             if (!IsCurrentRequest(requestVersion, request))
@@ -821,6 +874,31 @@
 
         // Selecting or clearing a location keeps make, model, year, mileage, fuel, transmission,
         // and sort exactly as applied, and always restarts the result set on page 1.
+        _currentPage = _defaultPage;
+        await LoadAsync();
+    }
+
+    // The keyword draft is pure text: typing never sends a listings request and never changes the
+    // rendered results, the applied filters, or the applied page.
+    private void OnSearchDraftInput(ChangeEventArgs args)
+    {
+        _searchDraft = args.Value?.ToString() ?? string.Empty;
+    }
+
+    // Applying or clearing a keyword is explicit (Search button or Enter in the field). The stored
+    // query is the trimmed draft, and any change restarts the result set on page 1 while every
+    // other applied filter and the current sort stay exactly as they are.
+    private async Task ApplySearchQueryAsync()
+    {
+        var nextKeyword = _searchDraft.Trim();
+        if (string.Equals(nextKeyword, _appliedSearch, StringComparison.Ordinal))
+        {
+            _searchDraft = nextKeyword;
+            return;
+        }
+
+        _appliedSearch = nextKeyword;
+        _searchDraft = nextKeyword;
         _currentPage = _defaultPage;
         await LoadAsync();
     }
@@ -1234,6 +1312,264 @@
         await LoadAsync();
     }
 
+    // Chips mirror the filters that are actually part of the applied request. A combobox or range
+    // draft that was never applied never produces a chip, an unapplied bound has no chip, and the
+    // sort selection is never a chip. Make/model/location values are stored catalog data and are
+    // rendered verbatim; only the kind labels are localized.
+    private List<AppliedFilterChip> GetAppliedFilterChips()
+    {
+        var chips = new List<AppliedFilterChip>();
+        var selectedMake = SelectedMakeOrNull();
+        var selectedModel = SelectedModelOrNull();
+        var selectedLocation = SelectedLocationOrNull();
+        var selectedKeyword = SelectedSearchOrNull();
+
+        if (selectedKeyword is not null)
+        {
+            // The typed query is user text, so it is shown verbatim like make, model, and location
+            // values; only the kind label is localized.
+            chips.Add(new AppliedFilterChip(AppliedFilterKind.Search, Localizer["Search"].Value, selectedKeyword));
+        }
+
+        if (selectedMake is not null)
+        {
+            chips.Add(new AppliedFilterChip(AppliedFilterKind.Make, Localizer["Make"].Value, selectedMake));
+        }
+
+        if (selectedModel is not null)
+        {
+            chips.Add(new AppliedFilterChip(AppliedFilterKind.Model, Localizer["Model"].Value, selectedModel));
+        }
+
+        if (selectedLocation is not null)
+        {
+            chips.Add(new AppliedFilterChip(AppliedFilterKind.Location, Localizer["Location"].Value, selectedLocation));
+        }
+
+        if (_appliedYearFrom is not null)
+        {
+            chips.Add(new AppliedFilterChip(
+                AppliedFilterKind.YearFrom,
+                Localizer["ChipYearFrom"].Value,
+                _appliedYearFrom.Value.ToString(CultureInfo.InvariantCulture)));
+        }
+
+        if (_appliedYearTo is not null)
+        {
+            chips.Add(new AppliedFilterChip(
+                AppliedFilterKind.YearTo,
+                Localizer["ChipYearTo"].Value,
+                _appliedYearTo.Value.ToString(CultureInfo.InvariantCulture)));
+        }
+
+        if (_mileageFrom is not null)
+        {
+            chips.Add(new AppliedFilterChip(
+                AppliedFilterKind.MileageFrom,
+                Localizer["ChipMileageFrom"].Value,
+                _mileageFrom.Value.ToString(CultureInfo.InvariantCulture)));
+        }
+
+        if (_mileageTo is not null)
+        {
+            chips.Add(new AppliedFilterChip(
+                AppliedFilterKind.MileageTo,
+                Localizer["ChipMileageTo"].Value,
+                _mileageTo.Value.ToString(CultureInfo.InvariantCulture)));
+        }
+
+        if (!string.IsNullOrWhiteSpace(_selectedFuelType))
+        {
+            chips.Add(new AppliedFilterChip(
+                AppliedFilterKind.FuelType,
+                Localizer["Fuel"].Value,
+                Localizer[$"FuelType_{_selectedFuelType}"].Value));
+        }
+
+        if (!string.IsNullOrWhiteSpace(_selectedTransmission))
+        {
+            chips.Add(new AppliedFilterChip(
+                AppliedFilterKind.Transmission,
+                Localizer["Transmission"].Value,
+                Localizer[$"TransmissionType_{_selectedTransmission}"].Value));
+        }
+
+        return chips;
+    }
+
+    private string RemoveFilterChipAriaText(AppliedFilterChip chip)
+    {
+        return Localizer["RemoveFilterChip", chip.KindLabel, chip.ValueText];
+    }
+
+    // Removing one chip clears exactly that applied filter (and the dependent model when the make
+    // chip is removed), keeps every other applied filter and the current sort, re-applies the
+    // matching control/draft, and restarts the result set on page 1.
+    private async Task RemoveAppliedFilterChipAsync(AppliedFilterKind chipKind)
+    {
+        switch (chipKind)
+        {
+            case AppliedFilterKind.Search:
+                if (SelectedSearchOrNull() is null)
+                {
+                    return;
+                }
+
+                ClearSelectedSearchFilter();
+                break;
+
+            case AppliedFilterKind.Make:
+                if (!HasSelectedMake())
+                {
+                    return;
+                }
+
+                ClearSelectedMakeAndModelFilter();
+                break;
+
+            case AppliedFilterKind.Model:
+                if (!HasSelectedModel())
+                {
+                    return;
+                }
+
+                _selectedModel = string.Empty;
+                _modelQuery = string.Empty;
+                CloseModelOptions();
+                break;
+
+            case AppliedFilterKind.Location:
+                if (SelectedLocationOrNull() is null)
+                {
+                    return;
+                }
+
+                ClearSelectedLocationFilter();
+                break;
+
+            case AppliedFilterKind.YearFrom:
+                if (_appliedYearFrom is null)
+                {
+                    return;
+                }
+
+                _appliedYearFrom = null;
+                _yearFromInput = string.Empty;
+                ValidateYearRange();
+                break;
+
+            case AppliedFilterKind.YearTo:
+                if (_appliedYearTo is null)
+                {
+                    return;
+                }
+
+                _appliedYearTo = null;
+                _yearToInput = string.Empty;
+                ValidateYearRange();
+                break;
+
+            case AppliedFilterKind.MileageFrom:
+                if (_mileageFrom is null)
+                {
+                    return;
+                }
+
+                _mileageFrom = null;
+                _mileageFromDraft = string.Empty;
+                UpdateMileageRangeValidationError();
+                break;
+
+            case AppliedFilterKind.MileageTo:
+                if (_mileageTo is null)
+                {
+                    return;
+                }
+
+                _mileageTo = null;
+                _mileageToDraft = string.Empty;
+                UpdateMileageRangeValidationError();
+                break;
+
+            case AppliedFilterKind.FuelType:
+                if (string.IsNullOrWhiteSpace(_selectedFuelType))
+                {
+                    return;
+                }
+
+                _selectedFuelType = string.Empty;
+                break;
+
+            case AppliedFilterKind.Transmission:
+                if (string.IsNullOrWhiteSpace(_selectedTransmission))
+                {
+                    return;
+                }
+
+                _selectedTransmission = string.Empty;
+                break;
+
+            default:
+                return;
+        }
+
+        _currentPage = _defaultPage;
+        await LoadAsync();
+    }
+
+    // The reset button clears every applied filter while keeping the selected sort order, and
+    // cancels any in-flight model-options request the removed make would have left stale.
+    private async Task ClearAllAppliedFiltersAsync()
+    {
+        if (GetAppliedFilterChips().Count == 0)
+        {
+            return;
+        }
+
+        ClearSelectedMakeAndModelFilter();
+        ClearSelectedLocationFilter();
+        ClearSelectedSearchFilter();
+        _appliedYearFrom = null;
+        _appliedYearTo = null;
+        _yearFromInput = string.Empty;
+        _yearToInput = string.Empty;
+        _yearRangeError = YearRangeValidationError.None;
+        _isYearFromInvalid = false;
+        _isYearToInvalid = false;
+        _mileageFrom = null;
+        _mileageTo = null;
+        _mileageFromDraft = string.Empty;
+        _mileageToDraft = string.Empty;
+        _mileageRangeError = null;
+        _selectedFuelType = string.Empty;
+        _selectedTransmission = string.Empty;
+        _currentPage = _defaultPage;
+        await LoadAsync();
+    }
+
+    private void ClearSelectedMakeAndModelFilter()
+    {
+        _selectedMake = string.Empty;
+        _makeQuery = string.Empty;
+        CloseMakeOptions();
+        ClearSelectedModelAndOptions();
+    }
+
+    private void ClearSelectedLocationFilter()
+    {
+        _selectedLocation = string.Empty;
+        _locationQuery = string.Empty;
+        CloseLocationOptions();
+    }
+
+    // Clearing the applied keyword also clears its draft, so the field and the chip row always
+    // describe the same state.
+    private void ClearSelectedSearchFilter()
+    {
+        _appliedSearch = string.Empty;
+        _searchDraft = string.Empty;
+    }
+
     private async Task GoToPreviousPage()
     {
         if (!CanGoToPreviousPage())
@@ -1316,6 +1652,11 @@
         return string.IsNullOrWhiteSpace(_selectedLocation) ? null : _selectedLocation.Trim();
     }
 
+    private string? SelectedSearchOrNull()
+    {
+        return string.IsNullOrWhiteSpace(_appliedSearch) ? null : _appliedSearch.Trim();
+    }
+
     private string? SelectedSortOrNull()
     {
         if (string.IsNullOrWhiteSpace(_selectedSort))
@@ -1362,6 +1703,11 @@
     private bool HasSelectedMake()
     {
         return !string.IsNullOrWhiteSpace(_selectedMake);
+    }
+
+    private bool HasSelectedModel()
+    {
+        return !string.IsNullOrWhiteSpace(_selectedModel);
     }
 
     private void ClearSelectedModelAndOptions()
@@ -1739,4 +2085,20 @@
     }
 
     private sealed record FilterOption(string Label, string Value);
+
+    private enum AppliedFilterKind
+    {
+        Search,
+        Make,
+        Model,
+        Location,
+        YearFrom,
+        YearTo,
+        MileageFrom,
+        MileageTo,
+        FuelType,
+        Transmission,
+    }
+
+    private sealed record AppliedFilterChip(AppliedFilterKind Kind, string KindLabel, string ValueText);
 }

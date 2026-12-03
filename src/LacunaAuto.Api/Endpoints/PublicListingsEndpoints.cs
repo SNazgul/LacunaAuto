@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using LacunaAuto.Api.Contracts.Listings;
 using LacunaAuto.Core.Listings;
 using LacunaAuto.Data.Persistence;
@@ -50,7 +52,7 @@ public static class PublicListingsEndpoints
             .AllowAnonymous()
             .WithName("GetListingsPage")
             .WithSummary("Gets one published listings page for public browsing.")
-            .WithDescription("Returns paged published listings. Applies optional make, model, inclusive year and mileage bounds, fuel type, transmission, and exact case-insensitive location filters before counting and paging.")
+            .WithDescription("Returns paged published listings. Applies optional make, model, inclusive year and mileage bounds, fuel type, transmission, exact case-insensitive location filters, and an optional free-text keyword that must appear as a case-insensitive literal substring in make, model, trim/variant, or location, before counting and paging.")
             .Produces<PublicListingsPageDto>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status500InternalServerError);
@@ -193,6 +195,7 @@ public static class PublicListingsEndpoints
     }
 
     private static async Task<IResult> GetListingsPageAsync(
+        string? q,
         string? make,
         string? model,
         string? yearFrom,
@@ -207,6 +210,7 @@ public static class PublicListingsEndpoints
         string? mileageTo,
         HttpContext context,
         LacunaAutoDbContext dbContext,
+        ILoggerFactory loggerFactory,
         CancellationToken cancellationToken)
     {
         if (!TryParsePagination(page, pageSize, out var normalizedPage, out var normalizedPageSize, out var parseError))
@@ -257,6 +261,7 @@ public static class PublicListingsEndpoints
 
         var normalizedSort = NormalizeSort(sort);
         var normalizedLocation = NormalizeOptionalText(location);
+        var normalizedKeyword = NormalizeOptionalText(q);
 
         var filteredListingsQuery = ApplyYearBounds(
             CreatePublishedListingsQuery(
@@ -278,10 +283,29 @@ public static class PublicListingsEndpoints
             filteredListingsQuery = filteredListingsQuery.Where(listing => listing.Transmission == normalizedTransmission.Value);
         }
 
+        if (normalizedKeyword is not null)
+        {
+            filteredListingsQuery = ApplyKeywordFilter(filteredListingsQuery, dbContext, normalizedKeyword);
+        }
+
         var totalCount = await filteredListingsQuery.CountAsync(cancellationToken);
         var totalPages = totalCount == 0
             ? 0
             : (int)Math.Ceiling(totalCount / (double)normalizedPageSize);
+
+        if (normalizedKeyword is not null)
+        {
+            // The raw free-text query is never logged; the hash plus its length is enough to
+            // correlate a search with the Serilog request event for the same trace.
+            loggerFactory.CreateLogger(nameof(PublicListingsEndpoints))
+                .LogInformation(
+                    "Searched published listings for SearchQueryHash {SearchQueryHash} ({SearchQueryLength} characters); matched {MatchedListingCount} listings on page {PageNumber} of {TotalPages}.",
+                    BuildSearchQueryHash(normalizedKeyword),
+                    normalizedKeyword.Length,
+                    totalCount,
+                    normalizedPage,
+                    totalPages);
+        }
 
         if (totalCount == 0 || normalizedPage > totalPages)
         {
@@ -400,6 +424,33 @@ public static class PublicListingsEndpoints
         return listings.Where(
             listing => listing.Location != null &&
                 string.Equals(listing.Location.Trim(), location, StringComparison.InvariantCultureIgnoreCase));
+    }
+
+    // Free-text keyword search: the trimmed query must appear as a literal case-insensitive
+    // substring in any of the four text fields. SQL wildcard and escape characters inside the
+    // query keep their literal meaning.
+    private static IQueryable<VehicleListing> ApplyKeywordFilter(
+        IQueryable<VehicleListing> listings,
+        LacunaAutoDbContext dbContext,
+        string keyword)
+    {
+        if (dbContext.Database.IsNpgsql())
+        {
+            var containsPattern = $"%{EscapeLikePattern(keyword)}%";
+            return listings.Where(listing =>
+                EF.Functions.ILike(listing.Make, containsPattern, "\\") ||
+                EF.Functions.ILike(listing.Model, containsPattern, "\\") ||
+                (listing.TrimOrVariant != null && EF.Functions.ILike(listing.TrimOrVariant, containsPattern, "\\")) ||
+                (listing.Location != null && EF.Functions.ILike(listing.Location, containsPattern, "\\")));
+        }
+
+        return listings.Where(listing =>
+            listing.Make.Contains(keyword, StringComparison.InvariantCultureIgnoreCase) ||
+            listing.Model.Contains(keyword, StringComparison.InvariantCultureIgnoreCase) ||
+            (listing.TrimOrVariant != null &&
+                listing.TrimOrVariant.Contains(keyword, StringComparison.InvariantCultureIgnoreCase)) ||
+            (listing.Location != null &&
+                listing.Location.Contains(keyword, StringComparison.InvariantCultureIgnoreCase)));
     }
 
     private static IQueryable<VehicleListing> ApplyYearBounds(
@@ -650,6 +701,12 @@ public static class PublicListingsEndpoints
             .Replace("\\", "\\\\", StringComparison.Ordinal)
             .Replace("%", "\\%", StringComparison.Ordinal)
             .Replace("_", "\\_", StringComparison.Ordinal);
+    }
+
+    private static string BuildSearchQueryHash(string searchQuery)
+    {
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(searchQuery));
+        return Convert.ToHexString(hash.AsSpan(0, 8));
     }
 
     private static IQueryable<PublicListingProjection> SelectPublicListingProjection(IQueryable<VehicleListing> listings)

@@ -2,13 +2,15 @@
 
 ## Current Goal
 
-Continue milestone 2 browsing from the verified combined catalog filters, including location.
+Continue milestone 2 browsing from the verified published-listing keyword search and combined catalog filters.
 
 ## Now
 
 - [x] Integrate make/model, model-year range, mileage range, fuel type, transmission, sorting, and pagination through the UI, Web proxy, API, and published-only query.
 - [x] Integrate the optional full-text location selector and filter through the UI, Web proxy, API, and published-only query.
 - [x] Verify combined filtering before count and paging, validation responses, localization, browser behavior, and 390/1440 px layouts.
+- [x] Verify removable applied-filter chips and the localized clear-filters action on `/listings` in the browser at 390 and 1440 px.
+- [x] Integrate explicit keyword search through the published-only API query, Web proxy, browser client, and `/listings` UI; verify literal matching, filter composition, localization, and responsive layout.
 
 Keep the next change as a small end-to-end slice. Authentication, listing management, photo upload/storage, chat, and Hybrid work remain separate.
 
@@ -17,6 +19,18 @@ Keep the next change as a small end-to-end slice. Authentication, listing manage
 Choose the next agreed browsing behavior from the product roadmap. Keep prices in each listing's original currency until real conversion is explicitly implemented.
 
 ## Recently Completed
+
+- Published-listing keyword search verified on 2026-12-02 on `codex/listing-keyword-search-cli`.
+  - Optional `q` matches the entire trimmed query as a case-insensitive literal substring in make, model, trim/variant, or location. Blank means no search; `%`, `_`, and `\` remain literal. Search combines with existing filters before count, sort, and pagination and never exposes unpublished listings. The Web proxy and browser client forward `q` only for the paged route.
+  - The localized `/listings` search field applies only on Search or Enter. Typing leaves results unchanged; applying or clearing restarts on page 1 while preserving other filters and sort. The applied query has a removable chip, and `Clear filters` clears it and its draft. Styled 390 and 1440 px browser views were inspected with no horizontal overflow; desktop controls align on the top row.
+  - API and Web builds passed. API tests passed **116/116**, UI.Shared tests **121/121**, and the full Listings Playwright spec **42/42**. After a desktop alignment adjustment, all five affected 390/1440 px viewport cases passed across focused runs. A disposable PostgreSQL 17 probe verified escaped wildcard characters, case/whitespace, published-only results, combinations, and live Web-proxy forwarding.
+  - Full-solution restore, build, and test remain blocked by the existing missing `maui-android` workload (`NETSDK1147`).
+
+- Listings applied-filter chips verified on 2026-12-02 on `codex/listing-active-filters-cli`.
+  - The row above results shows only applied make, model, location, individual year and mileage bounds, fuel, and transmission. Unapplied drafts and sort have no chip. EN/UK/RU kind labels and remove-button names are localized; make, model, and location values remain catalog data.
+  - Removing a chip preserves other filters and sort and requests page 1. Removing make also clears model and pending model options; removing model keeps make. `Clear filters` removes all applied filters and drafts, preserves sort, and requests page 1.
+  - Six focused Playwright tests passed **6/6** on a local Windows Development host. They cover applied-versus-draft state, keyboard removal, individual removal, make/model dependency, reset, pending model-options response, EN/UK/RU labels and accessible names, and viewport bounds at 390/1440 px. The rendered page with all nine chips was visually inspected at both widths with styles applied, wrapping chips, and zero document horizontal overflow.
+  - A clean Windows Web build passed with three pre-existing IDE0040 warnings in `IUserPreferencesService.cs`; UI.Shared tests passed **107/107**. Full-solution restore, build, and test still fail with the existing missing `maui-android` workload (`NETSDK1147`).
 
 - Public listings location filter verified on 2026-12-01.
   - `GET /api/listings/locations` returns sorted, case-insensitively distinct, trimmed, nonblank locations from published listings independently of page filters. `GET /api/listings/page?location=...` matches the full location after trimming the request and stored text, without regard to case; SQL wildcard characters are literal. The predicate combines with existing filters before count and paging.

@@ -85,10 +85,31 @@ public sealed class ListingsClient(HttpClient httpClient)
         string? location,
         CancellationToken cancellationToken)
     {
+        return await GetListingsPageAsync(
+            make, model, sort, yearFrom, yearTo, fuelType, transmission, page, pageSize,
+            mileageFrom, mileageTo, location, query: null, cancellationToken);
+    }
+
+    public async Task<PagedVehicleListingsModel> GetListingsPageAsync(
+        string? make,
+        string? model,
+        string? sort,
+        int? yearFrom,
+        int? yearTo,
+        string? fuelType,
+        string? transmission,
+        int page,
+        int pageSize,
+        int? mileageFrom,
+        int? mileageTo,
+        string? location,
+        string? query,
+        CancellationToken cancellationToken)
+    {
         ValidatePagination(page, pageSize);
         ValidateMileageBound(mileageFrom, nameof(mileageFrom));
         ValidateMileageBound(mileageTo, nameof(mileageTo));
-        var route = BuildListingsPageRoute(make, model, sort, yearFrom, yearTo, fuelType, transmission, page, pageSize, mileageFrom, mileageTo, location);
+        var route = BuildListingsPageRoute(make, model, sort, yearFrom, yearTo, fuelType, transmission, page, pageSize, mileageFrom, mileageTo, location, query);
         return await _httpClient.GetFromJsonAsync<PagedVehicleListingsModel>(route, _jsonOptions, cancellationToken)
             ?? throw new JsonException("The paged listings response was empty.");
     }
@@ -209,9 +230,10 @@ public sealed class ListingsClient(HttpClient httpClient)
         int pageSize,
         int? mileageFrom,
         int? mileageTo,
-        string? location)
+        string? location,
+        string? query)
     {
-        var queryValues = new List<string>(12);
+        var queryValues = new List<string>(13);
 
         if (!string.IsNullOrWhiteSpace(make))
         {
@@ -265,6 +287,11 @@ public sealed class ListingsClient(HttpClient httpClient)
         if (!string.IsNullOrWhiteSpace(location))
         {
             queryValues.Add($"location={Uri.EscapeDataString(location.Trim())}");
+        }
+
+        if (!string.IsNullOrWhiteSpace(query))
+        {
+            queryValues.Add($"q={Uri.EscapeDataString(query.Trim())}");
         }
 
         return $"api/listings/page?{string.Join("&", queryValues)}";

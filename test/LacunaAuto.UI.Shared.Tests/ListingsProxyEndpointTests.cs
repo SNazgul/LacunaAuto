@@ -74,6 +74,70 @@ public sealed class ListingsProxyEndpointTests
     }
 
     [Fact]
+    public async Task PageRoute_ShouldForwardKeywordTogetherWithEveryExistingParameter()
+    {
+        await using var fixture = await StartProxyAsync(_ => JsonResponse("""{"items":[],"page":2,"pageSize":8,"totalCount":0,"totalPages":0}"""));
+
+        using var response = await fixture.Client.GetAsync(
+            "/api/listings/page?make=Tesla&model=Model%203&yearFrom=2022&yearTo=2023&sort=year-desc" +
+                "&fuelType=Electric&transmission=Automatic&page=2&pageSize=8&mileageFrom=10000&mileageTo=15000" +
+                "&location=Kyiv%2C%20Ukraine&q=Auto%25_%20Group",
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(
+            "/api/listings/page?make=Tesla&model=Model%203&yearFrom=2022&yearTo=2023&sort=year-desc" +
+                "&fuelType=Electric&transmission=Automatic&page=2&pageSize=8&mileageFrom=10000&mileageTo=15000" +
+                "&location=Kyiv%2C%20Ukraine&q=Auto%25_%20Group",
+            Assert.Single(fixture.Upstream.RequestTargets));
+    }
+
+    [Theory]
+    [InlineData("&q=")]
+    [InlineData("&q=%20%20")]
+    public async Task PageRoute_ShouldNotForwardBlankKeyword(string querySuffix)
+    {
+        await using var fixture = await StartProxyAsync(_ => JsonResponse("""{"items":[],"page":1,"pageSize":8,"totalCount":0,"totalPages":0}"""));
+
+        using var response = await fixture.Client.GetAsync(
+            $"/api/listings/page?make=Tesla&sort=year-desc&page=1&pageSize=8{querySuffix}",
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("/api/listings/page?make=Tesla&sort=year-desc&page=1&pageSize=8", Assert.Single(fixture.Upstream.RequestTargets));
+    }
+
+    [Fact]
+    public async Task PageRoute_ShouldKeepLiteralWildcardCharactersEncodedWhenForwardingKeyword()
+    {
+        await using var fixture = await StartProxyAsync(_ => JsonResponse("""{"items":[],"page":1,"pageSize":8,"totalCount":0,"totalPages":0}"""));
+
+        using var response = await fixture.Client.GetAsync(
+            "/api/listings/page?page=1&pageSize=8&q=road%5C%25_way%20%20",
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("/api/listings/page?page=1&pageSize=8&q=road%5C%25_way", Assert.Single(fixture.Upstream.RequestTargets));
+    }
+
+    [Fact]
+    public async Task HomeAndOptionRoutes_ShouldNotForwardKeywordBecauseOnlyThePageRouteSearches()
+    {
+        await using var fixture = await StartProxyAsync(_ => JsonResponse("""[]"""));
+
+        using var homeResponse = await fixture.Client.GetAsync("/api/listings?q=Auto", TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.OK, homeResponse.StatusCode);
+        using var modelsResponse = await fixture.Client.GetAsync("/api/listings/models?make=Tesla&q=Auto", TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.OK, modelsResponse.StatusCode);
+        using var locationsResponse = await fixture.Client.GetAsync("/api/listings/locations?q=Auto", TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.OK, locationsResponse.StatusCode);
+
+        Assert.Equal(
+            ["/api/listings", "/api/listings/models?make=Tesla", "/api/listings/locations"],
+            fixture.Upstream.RequestTargets);
+    }
+
+    [Fact]
     public async Task PageRoute_ShouldPassApiBadRequestThroughWhenTheApiRejectsTheCombination()
     {
         await using var fixture = await StartProxyAsync(_ => new HttpResponseMessage(HttpStatusCode.BadRequest)

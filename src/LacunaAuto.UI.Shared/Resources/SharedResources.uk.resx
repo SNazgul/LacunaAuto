@@ -130,6 +130,13 @@
   <data name="AllLocations" xml:space="preserve">
     <value>Усі локації</value>
   </data>
+  <!-- Listings keyword search -->
+  <data name="SearchKeyword" xml:space="preserve">
+    <value>Пошук оголошень</value>
+  </data>
+  <data name="SearchKeywordPlaceholder" xml:space="preserve">
+    <value>Марка, модель, комплектація або локація</value>
+  </data>
   <data name="AllFuelTypes" xml:space="preserve">
     <value>Усе паливо</value>
   </data>
@@ -276,6 +283,25 @@
   </data>
   <data name="InvertedMileageRange" xml:space="preserve">
     <value>Мінімальний пробіг не може бути більшим за максимальний</value>
+  </data>
+  <!-- Listings applied-filter chips -->
+  <data name="AppliedFilters" xml:space="preserve">
+    <value>Застосовані фільтри</value>
+  </data>
+  <data name="RemoveFilterChip" xml:space="preserve">
+    <value>Видалити фільтр «{0}»: {1}</value>
+  </data>
+  <data name="ChipYearFrom" xml:space="preserve">
+    <value>Рік випуску від</value>
+  </data>
+  <data name="ChipYearTo" xml:space="preserve">
+    <value>Рік випуску до</value>
+  </data>
+  <data name="ChipMileageFrom" xml:space="preserve">
+    <value>Пробіг від (км)</value>
+  </data>
+  <data name="ChipMileageTo" xml:space="preserve">
+    <value>Пробіг до (км)</value>
   </data>
   <data name="NotFound" xml:space="preserve">
     <value>Не знайдено</value>

@@ -130,6 +130,13 @@
   <data name="AllLocations" xml:space="preserve">
     <value>All locations</value>
   </data>
+  <!-- Listings keyword search -->
+  <data name="SearchKeyword" xml:space="preserve">
+    <value>Search listings</value>
+  </data>
+  <data name="SearchKeywordPlaceholder" xml:space="preserve">
+    <value>Make, model, trim, or location</value>
+  </data>
   <data name="AllFuelTypes" xml:space="preserve">
     <value>All fuels</value>
   </data>
@@ -276,6 +283,25 @@
   </data>
   <data name="InvertedMileageRange" xml:space="preserve">
     <value>Minimum mileage cannot be greater than maximum mileage</value>
+  </data>
+  <!-- Listings applied-filter chips -->
+  <data name="AppliedFilters" xml:space="preserve">
+    <value>Applied filters</value>
+  </data>
+  <data name="RemoveFilterChip" xml:space="preserve">
+    <value>Remove {0} filter: {1}</value>
+  </data>
+  <data name="ChipYearFrom" xml:space="preserve">
+    <value>Model year from</value>
+  </data>
+  <data name="ChipYearTo" xml:space="preserve">
+    <value>Model year to</value>
+  </data>
+  <data name="ChipMileageFrom" xml:space="preserve">
+    <value>Mileage from (km)</value>
+  </data>
+  <data name="ChipMileageTo" xml:space="preserve">
+    <value>Mileage to (km)</value>
   </data>
   <data name="NotFound" xml:space="preserve">
     <value>Not found</value>

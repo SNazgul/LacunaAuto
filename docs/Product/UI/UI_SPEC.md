@@ -390,8 +390,8 @@ Preferred behavior:
 
 ### 6.5 Current Implemented Listings Contract
 
-The implemented Listings page combines searchable Make and Model, inclusive model-year and
-mileage ranges, Fuel type, Transmission, model-year sorting, and server-side pagination. The
+The implemented Listings page combines searchable Make, Model, and Location, inclusive
+model-year and mileage ranges, Fuel type, Transmission, model-year sorting, and server-side pagination. The
 complete parameter, validation, proxy, and screen behavior is specified in
 [ListingsPage.md](../Screens/ListingsPage.md).
 
@@ -401,14 +401,16 @@ errors and keep the last valid results without requesting listings. Fuel and tra
 selectors have an unset option. All selected filters narrow published listings before the
 total count and pagination, and the year sort uses ID ascending to break ties.
 
-The page shows localized loading, empty, and retryable error states. On mobile the controls
-wrap inside the sticky header, with the mileage row directly below it. At desktop widths
+Applied filters appear as removable chips above results. Removing one preserves the other
+filters and sort, while clearing all filters preserves sort. The page shows localized loading,
+empty, and retryable error states. On mobile the controls wrap inside the sticky header,
+with the mileage row directly below it. At desktop widths
 the result count occupies its own header row and the controls wrap below it. The page was
 checked at 390 and 1440 pixels in English, Ukrainian, and Russian without horizontal
 overflow.
 
-Location, price range, body type, free-text search, active-filter chips, a full-screen
-filter panel, and mileage-based sorting remain future work.
+Price range, body type, free-text search, a full-screen filter panel, and mileage-based sorting
+remain future work.
 
 ---
 
@@ -439,7 +441,7 @@ Product scope currently identifies likely filters:
 
 Filters should be introduced gradually according to backend support.
 
-On Listings, Make, Model, Year range, Mileage range, Fuel type, and Transmission are
+On Listings, Make, Model, Location, Year range, Mileage range, Fuel type, and Transmission are
 implemented, alongside model-year sort and pagination. See 6.5 and
 [ListingsPage.md](../Screens/ListingsPage.md) for the current contract.
 
