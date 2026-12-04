@@ -26,6 +26,7 @@ LacunaAuto/
 - **Never** read or modify anything inside the `test/` folder (or any folder/project containing `Test`, `Tests`, or `spec`) unless the task explicitly requires writing or fixing tests.
 - Keep all changes **minimal and focused**. Do not add extra functionality or "improvements" without explicit permission.
 - For complex tasks, first propose a short plan, then proceed after confirmation.
+- Codex coordinators of numbered OverMind/Qwen tasks follow `docs/AI/Rules/CODEX_QWEN_WORKFLOW.md`; Qwen implementation workers follow the assignment and root `qwen.md`.
 
 ### Git Merge Rules
 
