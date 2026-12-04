@@ -362,8 +362,10 @@ Recommended:
 For very narrow devices, prefer a single-column compact layout.
 
 The implemented Listings header has a back-to-Home button, filtered result count, model-year
-sort, searchable make/model controls, model-year bounds, and fuel/transmission selectors. The
-mileage range row sits directly below the header (see 6.5).
+sort, the free-text search field, and — at desktop widths — the filter controls themselves:
+searchable make/model controls, model-year bounds, and fuel/transmission selectors. Below the
+1024px desktop breakpoint the header carries a localized `Filters` trigger instead of the
+controls, and the mileage range sits inside the panel it opens (see 6.5 and 7.1).
 
 ### 6.3 Sorting
 
@@ -395,22 +397,27 @@ model-year and mileage ranges, Fuel type, Transmission, model-year sorting, and 
 complete parameter, validation, proxy, and screen behavior is specified in
 [ListingsPage.md](../Screens/ListingsPage.md).
 
-Selecting or clearing one filter keeps the others and resets the requested page to 1. Valid
-year and mileage bounds apply on blur or Enter; invalid drafts show localized accessible
-errors and keep the last valid results without requesting listings. Fuel and transmission
+Selecting or clearing one filter keeps the others and resets the requested page to 1. The
+model-year range and the mileage range are independent filter groups: each group's own From/To
+fields are validated together and applied together on blur or Enter, a rejected draft shows a
+localized accessible error and keeps the last valid results without requesting listings, and it
+never blocks the other group's valid bound. In the mobile panel the `Show results` action commits
+both groups in one listings request and closes the panel only when every draft in both groups
+validates; with a rejected draft it applies nothing and keeps the panel open. Fuel and transmission
 selectors have an unset option. All selected filters narrow published listings before the
 total count and pagination, and the year sort uses ID ascending to break ties.
 
 Applied filters appear as removable chips above results. Removing one preserves the other
 filters and sort, while clearing all filters preserves sort. The page shows localized loading,
-empty, and retryable error states. On mobile the controls wrap inside the sticky header,
-with the mileage row directly below it. At desktop widths
-the result count occupies its own header row and the controls wrap below it. The page was
-checked at 390 and 1440 pixels in English, Ukrainian, and Russian without horizontal
-overflow.
+empty, and retryable error states. The filter controls are rendered once, by one element that
+follows the viewport: below 1024px it is a full-screen modal panel opened from the header trigger
+and pinned above the app shell's bottom navigation so its `Clear filters` and `Show results`
+actions stay reachable by pointer and keyboard; at desktop widths it is the persistent left
+sidebar, and the result count occupies its own header row with the controls below it. The
+browser suite covers the page at 390, 768, and 1440 pixels in English, Ukrainian, and Russian
+without horizontal overflow.
 
-Price range, body type, free-text search, a full-screen filter panel, and mileage-based sorting
-remain future work.
+Price range, body type, and mileage-based sorting remain future work.
 
 ---
 
@@ -424,6 +431,15 @@ Filters open as:
 - a large bottom sheet if the number of controls is small.
 
 For the expected vehicle filter set, a **full-screen filter panel** is preferred.
+
+On Listings that panel is implemented: it opens from the header `Filters` trigger, owns its own
+scroll area instead of locking the page, paints above the app shell layers (including the bottom
+navigation) so its actions stay reachable, and pins its action row to the bottom of the viewport
+with the safe-area inset. Opening moves focus into the dialog, Tab and Shift+Tab stay inside it,
+everything outside it becomes inert to pointer and keyboard input, and closing it — close button,
+backdrop click, Escape, or the primary action — returns focus to the trigger. Crossing the
+breakpoint converts the same element between this modal and the persistent desktop sidebar without
+duplicating a control, without an extra listings request, and without stranding focus.
 
 ### 7.2 Initial Filter Set
 
@@ -466,12 +482,20 @@ Filter panel must provide:
 
 `N` should reflect the current filter result count only when backend support exists. Otherwise use `Show results`.
 
+On Listings the panel provides the localized close button, a `Clear filters` reset that keeps the
+panel open so editing can continue, and the primary `Show results` action in an action row pinned to
+the bottom of the panel. The label stays `Show results` because the result count for an unapplied
+draft set is not computed.
+
 ### 7.5 Active Filter Visibility
 
 After filters are applied:
 
 - filter button displays active count badge where useful;
 - selected important filters may appear as removable chips above results.
+
+On Listings the mobile filter trigger shows the applied count as a badge and repeats it in its
+accessible name, and every applied filter is a removable chip above the results.
 
 ---
 

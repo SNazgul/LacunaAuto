@@ -303,6 +303,19 @@
   <data name="ChipMileageTo" xml:space="preserve">
     <value>Пробег до (км)</value>
   </data>
+  <!-- Listings responsive filter panel -->
+  <data name="Filters" xml:space="preserve">
+    <value>Фильтры</value>
+  </data>
+  <data name="CloseFilters" xml:space="preserve">
+    <value>Закрыть фильтры</value>
+  </data>
+  <data name="ShowResults" xml:space="preserve">
+    <value>Показать результаты</value>
+  </data>
+  <data name="ActiveFiltersCount" xml:space="preserve">
+    <value>Активных фильтров: {0}</value>
+  </data>
   <data name="NotFound" xml:space="preserve">
     <value>Не найдено</value>
   </data>

@@ -457,11 +457,18 @@ const createSearchFixture = (): ListingCard[] => [
 
 // The complete applied-filter set: nine applied values plus a sort order that must never become
 // a chip. Every control here applies through its own real path (combobox option, Enter commit,
-// or select change).
-const applyEveryFilter = async (page: Page): Promise<void> => {
+// or select change). Below the desktop breakpoint these controls live in the modal panel, so the
+// panel is opened first and the whole pending range set is committed through Show results; at
+// desktop widths the same element is the persistent sidebar and every control is already
+// reachable, so no trigger is involved. Callers running under a non-English locale pass that
+// locale's name for the panel action.
+const applyEveryFilter = async (page: Page, applyName = "Show results"): Promise<void> => {
+  // The sort selector belongs to the header and the header is inert while the modal panel is open,
+  // so it is applied before the panel opens.
+  await page.locator("#listings-sort-filter").selectOption("year-desc");
+  await openFilterPanelWhenModal(page);
   await selectComboboxOption(page, page.locator("#listings-make-filter"), "Tesla");
   await selectComboboxOption(page, page.locator("#listings-model-filter"), "Model 3");
-  await page.locator("#listings-sort-filter").selectOption("year-desc");
   await page.locator("#listings-year-from").fill("2003");
   await page.locator("#listings-year-from").press("Enter");
   await page.locator("#listings-year-to").fill("2032");
@@ -473,12 +480,99 @@ const applyEveryFilter = async (page: Page): Promise<void> => {
   await page.locator("#listings-fuel-filter").selectOption("Electric");
   await page.locator("#listings-transmission-filter").selectOption("Automatic");
   await selectComboboxOption(page, page.locator("#listings-location-filter"), "Kyiv, Ukraine");
+  await closeFilterPanelIfOpen(page, applyName);
 };
 
 const applyMakeModelLocation = async (page: Page): Promise<void> => {
+  await openFilterPanelWhenModal(page);
   await selectComboboxOption(page, page.locator("#listings-make-filter"), "Tesla");
   await selectComboboxOption(page, page.locator("#listings-model-filter"), "Model 3");
   await selectComboboxOption(page, page.locator("#listings-location-filter"), "Kyiv, Ukraine");
+  await closeFilterPanelIfOpen(page);
+};
+
+// --- Responsive filter panel ---------------------------------------------------------------
+// Below the 1024px desktop breakpoint the filter controls live in a full-screen modal panel opened
+// from the localized trigger; at desktop widths CSS presents the same single panel as the
+// persistent left sidebar, so every control is already reachable. `applyEveryFilter` and
+// `applyMakeModelLocation` therefore have to be preceded by openFilterPanel at mobile widths.
+const filterPanel = (page: Page): Locator => page.locator("#listings-filter-panel");
+const filterTrigger = (page: Page): Locator => page.locator(".filter-trigger");
+const filterBackdrop = (page: Page): Locator => page.locator(".filter-backdrop");
+// The close, Clear, and Show results labels are localized, so the panel-scoped helpers take the
+// expected name and always address the panel's own copy of a shared name.
+const filterPanelCloseButton = (page: Page, name = "Close filters"): Locator =>
+  filterPanel(page).getByRole("button", { name, exact: true });
+// The panel action and the chip-row action share the accessible name, so the panel button is
+// always addressed through the panel itself.
+const panelClearButton = (page: Page, name = "Clear filters"): Locator =>
+  filterPanel(page).getByRole("button", { name, exact: true });
+const showResultsButton = (page: Page, name = "Show results"): Locator =>
+  page.getByRole("button", { name, exact: true });
+
+// True only in the modal layout: the app renders the panel with `is-open` while the mobile modal
+// is open, and the desktop sidebar is the same element without that state.
+const filterPanelIsOpen = async (page: Page): Promise<boolean> =>
+  await filterPanel(page).evaluate(element => element.classList.contains("is-open"));
+
+// Opens the modal only when the current width uses one (the trigger is rendered). At desktop
+// widths the same panel is the persistent sidebar and every control is already reachable.
+const openFilterPanelWhenModal = async (page: Page): Promise<boolean> => {
+  if (!(await filterTrigger(page).isVisible())) {
+    return false;
+  }
+
+  await openFilterPanel(page);
+  return true;
+};
+
+const closeFilterPanelIfOpen = async (page: Page, applyName = "Show results"): Promise<void> => {
+  if (!(await filterPanelIsOpen(page))) {
+    return;
+  }
+
+  await closeFilterPanelWithResults(page, applyName);
+};
+
+// Reports the element hit-testing finds at the centre of the given selector, or null when some
+// other layer covers it. Used to prove a control is actually reachable, not merely painted.
+const ownerAtElementCenter = async (page: Page, selector: string): Promise<string | null> =>
+  await page.evaluate((target: string) => {
+    const element = document.querySelector(target);
+    if (!(element instanceof HTMLElement)) {
+      return null;
+    }
+
+    const bounds = element.getBoundingClientRect();
+    const hit = document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+    if (!(hit instanceof Element)) {
+      return null;
+    }
+
+    return hit === element || element.contains(hit) ? (hit.id || hit.className.toString()) : null;
+  }, selector);
+
+const expectFilterPanelClosed = async (page: Page): Promise<void> => {
+  await expect(filterPanel(page)).toBeHidden();
+  await expect(filterTrigger(page)).toHaveAttribute("aria-expanded", "false");
+  await expect(page.locator(".filter-backdrop")).toHaveCount(0);
+};
+
+const openFilterPanel = async (page: Page): Promise<void> => {
+  await expect(filterTrigger(page)).toBeVisible();
+  await filterTrigger(page).click();
+  await expect(filterPanel(page)).toBeVisible();
+  await expect(filterTrigger(page)).toHaveAttribute("aria-expanded", "true");
+  // Opening moves focus into the panel itself, so the dialog is announced before its controls.
+  await expect(filterPanel(page)).toBeFocused();
+};
+
+// The primary action label is localized, so callers in a non-English locale pass that locale's name.
+const closeFilterPanelWithResults = async (page: Page, applyName = "Show results"): Promise<void> => {
+  await showResultsButton(page, applyName).click();
+  await expectFilterPanelClosed(page);
+  // Closing returns focus to the trigger that opened the panel.
+  await expect(filterTrigger(page)).toBeFocused();
 };
 
 test.describe("Listings screen", () => {
@@ -800,19 +894,17 @@ test.describe("Listings screen", () => {
 
     const assertControlsWithinViewport = async () => {
       const sortBounds = await sortFilter.boundingBox();
-      const makeBounds = await makeFilter.boundingBox();
+      const triggerBounds = await filterTrigger(page).boundingBox();
       const pagerBounds = await page.locator(".pagination-controls").boundingBox();
 
       expect(sortBounds).not.toBeNull();
-      expect(makeBounds).not.toBeNull();
+      expect(triggerBounds).not.toBeNull();
       expect(pagerBounds).not.toBeNull();
 
-      expect(sortBounds!.x).toBeGreaterThanOrEqual(0);
-      expect(sortBounds!.x + sortBounds!.width).toBeLessThanOrEqual(viewport!.width);
-      expect(makeBounds!.x).toBeGreaterThanOrEqual(0);
-      expect(makeBounds!.x + makeBounds!.width).toBeLessThanOrEqual(viewport!.width);
-      expect(pagerBounds!.x).toBeGreaterThanOrEqual(0);
-      expect(pagerBounds!.x + pagerBounds!.width).toBeLessThanOrEqual(viewport!.width);
+      for (const bounds of [sortBounds!, triggerBounds!, pagerBounds!]) {
+        expect(bounds.x).toBeGreaterThanOrEqual(0);
+        expect(bounds.x + bounds.width).toBeLessThanOrEqual(viewport!.width);
+      }
     };
 
     await expect(pageIndicator).toHaveText("Page 1 of 2");
@@ -832,6 +924,14 @@ test.describe("Listings screen", () => {
     await nextButton.click();
     await expect(pageIndicator).toHaveText("Page 2 of 2");
 
+    // The make control lives in the full-screen panel at this width, and the panel keeps its own
+    // scroll area so the page behind it never scrolls.
+    await openFilterPanel(page);
+    const makeBounds = await makeFilter.boundingBox();
+    expect(makeBounds).not.toBeNull();
+    expect(makeBounds!.x).toBeGreaterThanOrEqual(0);
+    expect(makeBounds!.x + makeBounds!.width).toBeLessThanOrEqual(viewport!.width);
+
     await selectComboboxOption(page, makeFilter, longMake);
     await expect(pageIndicator).toHaveText("Page 1 of 1");
     await expect(page.locator(".listing-card")).toHaveCount(1);
@@ -840,6 +940,7 @@ test.describe("Listings screen", () => {
 
     await selectComboboxOption(page, makeFilter, "All makes");
     await expect(pageIndicator).toHaveText("Page 1 of 2");
+    await closeFilterPanelWithResults(page);
     await expect(sortFilter).toHaveValue("year-desc");
     await assertControlsWithinViewport();
   });
@@ -894,6 +995,9 @@ test.describe("Listings screen", () => {
     await gotoApp(page, "/listings", ".listings-page");
     await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
     await expect(page.locator(".listing-card")).toHaveCount(3);
+
+    // At this width the make and model comboboxes live in the modal filter panel.
+    await openFilterPanel(page);
 
     const makeFilter = page.locator("#listings-make-filter");
     const initialRequestCount = listingsRequests;
@@ -1120,6 +1224,10 @@ test.describe("Listings screen", () => {
 
     await gotoApp(page, "/listings", ".listings-page");
     await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
+
+    // The panel holds the make and model comboboxes at this width, and the focus trap keeps the
+    // Tab walkthrough inside it.
+    await openFilterPanel(page);
 
     const makeFilter = page.locator("#listings-make-filter");
     await makeFilter.click();
@@ -1571,6 +1679,9 @@ test.describe("Listings screen", () => {
     await gotoApp(page, "/listings", ".listings-page");
     await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
 
+    // At 390px the mileage range lives in the modal filter panel.
+    await openFilterPanel(page);
+
     const mileageFrom = page.locator("#listings-mileage-from");
     const mileageTo = page.locator("#listings-mileage-to");
     const requestsBeforeApply = requested.length;
@@ -1582,17 +1693,11 @@ test.describe("Listings screen", () => {
     await expect(mileageFrom).toHaveValue("3000");
     await expect(page.locator(".listing-card")).toHaveCount(5);
 
-    // Clicking outside blurs the input and re-commits the same normalized bounds
-    // without fetching; the next deliberate change adds exactly one request.
+    // Clicking another element inside the panel blurs the input and re-commits the same
+    // normalized bounds without fetching.
     await page.locator(".mileage-filter-heading").click();
-    const sortFilter = page.locator("#listings-sort-filter");
-    await sortFilter.selectOption("year-desc");
-    await expect(page.locator(".listing-card")).toHaveCount(5);
     expect(requested.filter((item) =>
       item.mileageFrom === 3000 && item.mileageTo === null && item.sort === null).length).toBe(1);
-    expect(requested.at(-1)).toEqual({
-      page: 1, make: null, model: null, sort: "year-desc", mileageFrom: 3000, mileageTo: null, location: null,
-    });
 
     const viewport = page.viewportSize();
     expect(viewport).not.toBeNull();
@@ -1605,6 +1710,7 @@ test.describe("Listings screen", () => {
     expect(barBounds).not.toBeNull();
     expect(barBounds!.x).toBeGreaterThanOrEqual(0);
     expect(Math.ceil(barBounds!.x + barBounds!.width)).toBeLessThanOrEqual(viewport!.width);
+    expect(Math.ceil(barBounds!.y + barBounds!.height)).toBeLessThanOrEqual(viewport!.height);
 
     const fromBounds = await mileageFrom.boundingBox();
     const toBounds = await mileageTo.boundingBox();
@@ -1617,6 +1723,17 @@ test.describe("Listings screen", () => {
       expect(bounds.width).toBeGreaterThanOrEqual(120);
     }
     expect(toBounds!.x).toBeGreaterThan(fromBounds!.x);
+
+    // Show results re-validates the same committed drafts: closing the panel adds no request.
+    await closeFilterPanelWithResults(page);
+    expect(requested.length).toBe(requestsBeforeApply + 1);
+
+    const sortFilter = page.locator("#listings-sort-filter");
+    await sortFilter.selectOption("year-desc");
+    await expect(page.locator(".listing-card")).toHaveCount(5);
+    expect(requested.at(-1)).toEqual({
+      page: 1, make: null, model: null, sort: "year-desc", mileageFrom: 3000, mileageTo: null, location: null,
+    });
   });
 
   test("mileage controls, error text, and geometry are localized for EN, UK, and RU at 390px and 1440px", async ({ page }) => {
@@ -1658,6 +1775,8 @@ test.describe("Listings screen", () => {
         await page.setViewportSize(viewportSize);
         await gotoApp(page, "/listings", ".listings-page");
         await seedPreferences(page, locale.preferences, ".listings-page");
+        // Below the desktop breakpoint the mileage group is only reachable through the panel.
+        await openFilterPanelWhenModal(page);
 
         const mileageFrom = page.locator("#listings-mileage-from");
         const mileageTo = page.locator("#listings-mileage-to");
@@ -1971,6 +2090,9 @@ test.describe("Listings screen", () => {
       await page.setViewportSize({ width: viewportWidth, height: 900 });
       await gotoApp(page, "/listings", ".listings-page");
       await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
+      // The make/model comboboxes and the year group are inside the panel at 390px and inside the
+      // persistent sidebar at 1440px.
+      await openFilterPanelWhenModal(page);
 
       await selectComboboxOption(page, page.locator("#listings-make-filter"), "Tesla");
       await selectComboboxOption(page, page.locator("#listings-model-filter"), "Model 3");
@@ -2052,16 +2174,23 @@ test.describe("Listings screen", () => {
 
     await gotoApp(page, "/listings", ".listings-page");
     await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
+
+    // The sort selector and the pager belong to the header/results layer, which the open modal
+    // makes inert, so they are used while the panel is closed; every other control at this width
+    // is reached through the panel.
+    await page.locator("#listings-sort-filter").selectOption("year-desc");
+    await openFilterPanel(page);
     await selectComboboxOption(page, page.locator("#listings-make-filter"), "Tesla");
     await selectComboboxOption(page, page.locator("#listings-model-filter"), "Model 3");
-    await page.locator("#listings-sort-filter").selectOption("year-desc");
     await expect(page.getByRole("combobox", { name: "Fuel", exact: true })).toBeVisible();
     await expect(page.getByRole("combobox", { name: "Transmission", exact: true })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    await closeFilterPanelWithResults(page);
     await page.getByRole("button", { name: "Next" }).click();
     await expect(page.locator(".pagination-indicator")).toHaveText("Page 2 of 2");
 
     const initialUrl = page.url();
+    await openFilterPanel(page);
     await page.locator("#listings-fuel-filter").selectOption("Electric");
     await expect(page.locator(".pagination-indicator")).toHaveText("Page 1 of 1");
     await expect(page.locator(".listing-card")).toHaveCount(6);
@@ -2104,6 +2233,7 @@ test.describe("Listings screen", () => {
     });
     await expect(page.locator("#listings-make-filter")).toHaveValue("Tesla");
     await expect(page.locator("#listings-model-filter")).toHaveValue("Model 3");
+    await closeFilterPanelIfOpen(page);
     expect(page.url()).toBe(initialUrl);
   });
 
@@ -2362,6 +2492,9 @@ test.describe("Listings screen", () => {
     await gotoApp(page, "/listings", ".listings-page");
     await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
 
+    // The location combobox is inside the modal panel at 390px; the focus trap keeps Tab inside it.
+    await openFilterPanel(page);
+
     const locationFilter = page.locator("#listings-location-filter");
     const requestsAfterLoad = requestedQueries.length;
 
@@ -2550,6 +2683,8 @@ test.describe("Listings screen", () => {
         await page.setViewportSize(viewportSize);
         await gotoApp(page, "/listings", ".listings-page");
         await seedPreferences(page, locale.preferences, ".listings-page");
+        // The location combobox is part of the panel/sidebar, never of the header row.
+        await openFilterPanelWhenModal(page);
 
         const locationFilter = page.locator("#listings-location-filter");
         await expect(locationFilter).toBeVisible();
@@ -2641,6 +2776,8 @@ test.describe("Listings screen", () => {
       optionsMode = "fail";
       await gotoApp(page, "/listings", ".listings-page");
       await seedPreferences(page, locale.preferences, ".listings-page");
+      // The location status, error, and retry controls are part of the panel at this width.
+      await openFilterPanel(page);
 
       const locationFilter = page.locator("#listings-location-filter");
       const errorBox = page.locator(".location-options-error");
@@ -2663,6 +2800,7 @@ test.describe("Listings screen", () => {
       // A separate reload of the same locale then answers the options route with no locations.
       optionsMode = "empty";
       await gotoApp(page, "/listings", ".listings-page");
+      await openFilterPanel(page);
       await expect(page.locator(".location-options-status")).toHaveText(locale.empty);
       await expect(page.locator(".location-options-error")).toHaveCount(0);
       await expect(page.locator(".listing-card")).toHaveCount(2);
@@ -2953,20 +3091,21 @@ test.describe("Listings screen", () => {
     const locales = [
       {
         label: "en", preferences: DEFAULT_PREFERENCES, group: "Applied filters", clear: "Clear filters",
+        apply: "Show results",
         removeName: (kind: string, value: string) => `Remove ${kind} filter: ${value}`,
         kinds: ["Make", "Model", "Location", "Model year from", "Model year to", "Mileage from (km)", "Mileage to (km)", "Fuel", "Transmission"],
         values: ["Tesla", "Model 3", "Kyiv, Ukraine", "2003", "2032", "5000", "20000", "Electric", "Automatic"],
       },
       {
         label: "uk", preferences: { Language: "uk", RegionalFormat: "uk-UA", CurrencyCode: "UAH" },
-        group: "Застосовані фільтри", clear: "Скинути фільтри",
+        group: "Застосовані фільтри", clear: "Скинути фільтри", apply: "Показати результати",
         removeName: (kind: string, value: string) => `Видалити фільтр «${kind}»: ${value}`,
         kinds: ["Марка", "Модель", "Локація", "Рік випуску від", "Рік випуску до", "Пробіг від (км)", "Пробіг до (км)", "Паливо", "Коробка"],
         values: ["Tesla", "Model 3", "Kyiv, Ukraine", "2003", "2032", "5000", "20000", "Електро", "Автомат"],
       },
       {
         label: "ru", preferences: { Language: "ru", RegionalFormat: "ru-RU", CurrencyCode: "UAH" },
-        group: "Применённые фильтры", clear: "Сбросить фильтры",
+        group: "Применённые фильтры", clear: "Сбросить фильтры", apply: "Показать результаты",
         removeName: (kind: string, value: string) => `Удалить фильтр «${kind}»: ${value}`,
         kinds: ["Марка", "Модель", "Локация", "Год выпуска от", "Год выпуска до", "Пробег от (км)", "Пробег до (км)", "Топливо", "Коробка"],
         values: ["Tesla", "Model 3", "Kyiv, Ukraine", "2003", "2032", "5000", "20000", "Электро", "Автомат"],
@@ -2978,7 +3117,8 @@ test.describe("Listings screen", () => {
         await page.setViewportSize(viewportSize);
         await gotoApp(page, "/listings", ".listings-page");
         await seedPreferences(page, locale.preferences, ".listings-page");
-        await applyEveryFilter(page);
+        // Applying the whole set closes the mobile panel through its own localized primary action.
+        await applyEveryFilter(page, locale.apply);
 
         await expect(page.getByRole("group", { name: locale.group }), `${locale.label} chip group`).toBeVisible();
         const expectedChips = locale.kinds.map((kind, index) => `${kind}: ${locale.values[index]}`);
@@ -3285,20 +3425,706 @@ test.describe("Listings screen", () => {
           .toBeLessThanOrEqual(viewportSize.width);
 
         if (viewportSize.width === 1440) {
+          // The header row keeps only the search field and the sort selector; the transmission
+          // selector belongs to the persistent sidebar, so it is no longer on the header row.
           const sortBox = await page.locator("#listings-sort-filter").boundingBox();
           const transmissionBox = await page.locator("#listings-transmission-filter").boundingBox();
           expect(sortBox).not.toBeNull();
           expect(transmissionBox).not.toBeNull();
           expect(Math.abs(inputBox!.y - sortBox!.y), `${locale.label} search aligns with sort at 1440px`)
             .toBeLessThanOrEqual(8);
-          expect(Math.abs(transmissionBox!.y - sortBox!.y), `${locale.label} transmission stays on the first row at 1440px`)
-            .toBeLessThanOrEqual(8);
+          await expect(filterTrigger(page), `${locale.label} no trigger in the desktop header`)
+            .toBeHidden();
+          await expect(filterPanel(page), `${locale.label} sidebar is rendered at 1440px`)
+            .toBeVisible();
+          await expect(filterPanel(page).locator("#listings-transmission-filter"),
+            `${locale.label} transmission belongs to the sidebar`).toHaveCount(1);
+          expect(transmissionBox!.y, `${locale.label} transmission sits below the header row`)
+            .toBeGreaterThan(sortBox!.y);
         }
 
         await chipRemoveButton(page, locale.remove).click();
         await expect(chipRow(page), `${locale.label} search chip removal`).toHaveCount(0);
         await expect(keywordInput, `${locale.label} removal clears the draft`).toHaveValue("");
         await expect(page.locator(".listing-card"), `${locale.label} results after removal`).toHaveCount(8);
+      }
+    }
+  });
+
+  // --- Responsive filter panel cases -------------------------------------------------------
+  // 14 listings for the panel cases: the applied year and mileage bounds below each narrow a
+  // different slice, so applying or clearing them is visible in the card count and the query log.
+  const createPanelFixture = (): ListingCard[] =>
+    Array.from({ length: 14 }, (_, index): ListingCard => {
+      const id = index + 1;
+      return {
+        id,
+        make: id % 2 === 0 ? "BMW" : "Tesla",
+        model: id % 3 === 0 ? "Model Y" : "Model 3",
+        trimOrVariant: "Base",
+        year: 2016 + (id % 7),
+        price: 20000 + id,
+        originalCurrencyCode: "USD",
+        mileage: 1000 * id,
+        fuelType: "Electric",
+        transmission: "Automatic",
+        location: "Kyiv, Ukraine",
+        imageUrl: null,
+        isNew: false,
+      };
+    });
+
+  const activePanelFocusState = async (page: Page): Promise<{ insidePanel: boolean; name: string }> =>
+    await page.evaluate(() => {
+      const panel = document.querySelector("#listings-filter-panel");
+      const active = document.activeElement;
+      if (!(active instanceof Element)) {
+        return { insidePanel: false, name: "none" };
+      }
+
+      const label = active.getAttribute("aria-label")
+        ?? (active.textContent ?? "").trim()
+        ?? active.tagName.toLowerCase();
+      return { insidePanel: panel !== null && panel.contains(active), name: label };
+    });
+
+  test("390px filter panel opens from the trigger and closes from its close button or Escape", async ({ page }) => {
+    const requestedQueries: string[] = [];
+    await page.setViewportSize({ width: 390, height: 844 });
+    await mockFilterableListingsRoutes(page, createPanelFixture(), requestedQueries);
+    await gotoApp(page, "/listings", ".listings-page");
+    await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
+
+    // Below the desktop breakpoint the controls are hidden until the localized trigger opens them,
+    // and the trigger is the only entry point.
+    await expect(filterPanel(page)).toBeHidden();
+    await expect(filterTrigger(page)).toBeVisible();
+    await expect(filterTrigger(page)).toHaveAccessibleName("Filters");
+    await expect(filterTrigger(page)).toHaveAttribute("aria-expanded", "false");
+    await expect(showResultsButton(page)).toHaveCount(0);
+    const requestsAfterLoad = requestedQueries.length;
+
+    await openFilterPanel(page);
+    await expect(filterBackdrop(page)).toHaveCount(1);
+    await expect(filterPanel(page).getByRole("heading", { name: "Filters" })).toBeVisible();
+    await expect(page.locator("#listings-make-filter")).toHaveCount(1);
+    await expect(page.locator("#listings-year-from")).toHaveCount(1);
+    expect(requestedQueries.length, "opening the panel must not fetch listings").toBe(requestsAfterLoad);
+
+    await filterPanelCloseButton(page).click();
+    await expectFilterPanelClosed(page);
+    await expect(filterBackdrop(page)).toHaveCount(0);
+    await expect(filterTrigger(page)).toBeFocused();
+
+    // Escape is the other close path and also returns focus to the trigger.
+    await openFilterPanel(page);
+    await page.keyboard.press("Escape");
+    await expectFilterPanelClosed(page);
+    await expect(filterTrigger(page)).toBeFocused();
+    expect(requestedQueries.length, "closing the panel must not fetch listings").toBe(requestsAfterLoad);
+  });
+
+  test("390px open panel traps Tab and Shift+Tab, and the shell behind it is unreachable", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await mockFilterableListingsRoutes(page, createPanelFixture(), []);
+    await gotoApp(page, "/listings", ".listings-page");
+    await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
+
+    await openFilterPanel(page);
+
+    // Everything outside the dialog is inert, including the app shell's bottom navigation. `inert`
+    // is an HTML boolean attribute, so the contract is its presence: the component renders it on the
+    // header and results column as `inert="true"`, while the modal script marks the rest of the shell
+    // with `inert=""`. Asserting one specific value would test the writer, not the behaviour.
+    await expect(page.locator(".page-header"), "header is inert behind the open panel")
+      .toHaveAttribute("inert");
+    await expect(page.locator(".listings-main"), "results column is inert behind the open panel")
+      .toHaveAttribute("inert");
+    await expect(page.locator("nav.bottom-nav"), "bottom navigation is inert behind the open panel")
+      .toHaveAttribute("inert");
+    await expect(filterPanel(page), "the dialog itself is never inert").not.toHaveAttribute("inert");
+
+    // Focus starts on the dialog container, so the first Tab is pulled into the dialog rather than
+    // continuing to whatever precedes the panel in document order.
+    await expect(filterPanel(page)).toBeFocused();
+    await page.keyboard.press("Tab");
+    let focusState = await activePanelFocusState(page);
+    expect(focusState.insidePanel, `first Tab stays in the panel (${focusState.name})`).toBe(true);
+
+    // A long Tab walk can never reach the inert header, results, or bottom navigation.
+    for (let index = 0; index < 12; index++) {
+      await page.keyboard.press("Tab");
+      focusState = await activePanelFocusState(page);
+      expect(focusState.insidePanel, `Tab ${index + 2} stays in the panel (${focusState.name})`).toBe(true);
+    }
+
+    // Both directions wrap at the dialog boundaries instead of leaving it.
+    await showResultsButton(page).focus();
+    await page.keyboard.press("Tab");
+    focusState = await activePanelFocusState(page);
+    expect(focusState.insidePanel, "Tab from the last control wraps inside the panel").toBe(true);
+    expect(focusState.name).toBe("Close filters");
+    await page.keyboard.press("Shift+Tab");
+    focusState = await activePanelFocusState(page);
+    expect(focusState.insidePanel, "Shift+Tab from the first control wraps inside the panel").toBe(true);
+    expect(focusState.name).toBe("Show results");
+
+    // Inert is not only a visual claim: an attempted focus on the sort selector behind the dialog
+    // is refused, so keyboard input cannot reach the background.
+    const focusAttempt = await page.evaluate(() => {
+      const sortFilter = document.querySelector<HTMLElement>("#listings-sort-filter");
+      sortFilter?.focus();
+      const active = document.activeElement;
+      return active instanceof HTMLElement ? (active.id ?? active.tagName.toLowerCase()) : "none";
+    });
+    expect(focusAttempt, "the background sort selector cannot take focus while the panel is open")
+      .not.toBe("listings-sort-filter");
+
+    await page.keyboard.press("Escape");
+    await expectFilterPanelClosed(page);
+    // Closing the dialog removes the inert state from both writers, not only from the shell.
+    await expect(page.locator(".page-header"), "header is focusable again after closing")
+      .not.toHaveAttribute("inert");
+    await expect(page.locator(".listings-main"), "results column is focusable again after closing")
+      .not.toHaveAttribute("inert");
+    await expect(page.locator("nav.bottom-nav"), "bottom navigation is focusable again after closing")
+      .not.toHaveAttribute("inert");
+    await page.locator("#listings-sort-filter").focus();
+    await expect(page.locator("#listings-sort-filter")).toBeFocused();
+  });
+
+  test("390px and 768px open panel paints above the bottom navigation and keeps both actions reachable", async ({ page }) => {
+    await mockFilterableListingsRoutes(page, createChipFixture(), []);
+
+    for (const viewportSize of [{ width: 390, height: 844 }, { width: 768, height: 900 }]) {
+      await page.setViewportSize(viewportSize);
+      await gotoApp(page, "/listings", ".listings-page");
+      await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
+      await applyEveryFilter(page);
+
+      await openFilterPanel(page);
+      const layering = await page.evaluate(() => {
+        const panel = document.querySelector<HTMLElement>("#listings-filter-panel");
+        const nav = document.querySelector<HTMLElement>("nav.bottom-nav");
+        const navBounds = nav === null ? null : nav.getBoundingClientRect();
+        const applyBounds = document.querySelector<HTMLElement>(".filter-panel-apply")?.getBoundingClientRect() ?? null;
+        const panelBounds = panel?.getBoundingClientRect() ?? null;
+        return {
+          panelZIndex: panel === null ? Number.NaN : Number.parseInt(getComputedStyle(panel).zIndex, 10),
+          navZIndex: nav === null ? Number.NaN : Number.parseInt(getComputedStyle(nav).zIndex, 10),
+          navDisplay: nav === null ? "none" : getComputedStyle(nav).display,
+          navTop: navBounds?.top ?? Number.NaN,
+          applyCenterY: applyBounds === null ? Number.NaN : applyBounds.top + applyBounds.height / 2,
+          applyBottom: applyBounds?.bottom ?? Number.NaN,
+          panelBottom: panelBounds?.bottom ?? Number.NaN,
+        };
+      });
+
+      // The shell navigation is visible at this width and its band really does overlap the panel's
+      // action row, so the layering has to put the modal on top.
+      expect(layering.navDisplay, `bottom navigation is visible at ${viewportSize.width}px`).not.toBe("none");
+      expect(Number.isNaN(layering.navZIndex) || Number.isNaN(layering.panelZIndex),
+        `both layers report a numeric z-index at ${viewportSize.width}px`).toBe(false);
+      expect(layering.navTop, `the action row overlaps the navigation band at ${viewportSize.width}px`)
+        .toBeLessThan(layering.applyCenterY);
+      expect(layering.panelZIndex, `panel z-index above the bottom navigation at ${viewportSize.width}px`)
+        .toBeGreaterThan(layering.navZIndex);
+
+      // Pointer reachability: hit testing at the centre of each action returns that action.
+      for (const selector of [".filter-panel-apply", ".filter-panel-clear"]) {
+        expect(await ownerAtElementCenter(page, selector),
+          `${selector} is covered by another layer at ${viewportSize.width}px`).not.toBeNull();
+      }
+
+      // Both actions stay inside the viewport and keep a touch-sized box.
+      const actions = await page.locator(".filter-panel-actions").boundingBox();
+      expect(actions, `action row bounds at ${viewportSize.width}px`).not.toBeNull();
+      expect(Math.ceil(actions!.y + actions!.height)).toBeLessThanOrEqual(viewportSize.height);
+      expect(layering.panelBottom).toBeLessThanOrEqual(viewportSize.height + 1);
+      for (const selector of [".filter-panel-apply", ".filter-panel-clear"]) {
+        const box = await page.locator(selector).boundingBox();
+        expect(box, `${selector} bounds at ${viewportSize.width}px`).not.toBeNull();
+        expect(box!.height, `${selector} height at ${viewportSize.width}px`).toBeGreaterThanOrEqual(44);
+        expect(box!.x).toBeGreaterThanOrEqual(0);
+        expect(Math.ceil(box!.x + box!.width)).toBeLessThanOrEqual(viewportSize.width);
+      }
+
+      // Keyboard reachability: the primary action activates without a pointer.
+      await showResultsButton(page).focus();
+      await page.keyboard.press("Enter");
+      await expectFilterPanelClosed(page);
+      await expect(filterTrigger(page)).toBeFocused();
+      await expectChipTexts(page, [
+        "Make: Tesla", "Model: Model 3", "Location: Kyiv, Ukraine",
+        "Model year from: 2003", "Model year to: 2032",
+        "Mileage from (km): 5000", "Mileage to (km): 20000",
+        "Fuel: Electric", "Transmission: Automatic",
+      ], `applied chips survive the panel round trip at ${viewportSize.width}px`);
+
+      // Pointer reachability: the secondary action activates with a click and keeps the applied set.
+      await openFilterPanel(page);
+      await panelClearButton(page).click();
+      await expect(filterPanel(page)).toBeVisible();
+      await expectChipTexts(page, [], `Clear filters inside the panel empties the chip row at ${viewportSize.width}px`);
+      await closeFilterPanelWithResults(page);
+    }
+  });
+
+  test("mobile filter panel keeps one control set across the 1024px breakpoint and returns focus", async ({ page }) => {
+    const requestedQueries: string[] = [];
+    await page.setViewportSize({ width: 390, height: 844 });
+    await mockFilterableListingsRoutes(page, createPanelFixture(), requestedQueries);
+    await gotoApp(page, "/listings", ".listings-page");
+    await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
+
+    await openFilterPanel(page);
+    await selectComboboxOption(page, page.locator("#listings-make-filter"), "Tesla");
+    await expectChipTexts(page, ["Make: Tesla"]);
+    const requestsAfterMake = requestedQueries.length;
+
+    // Widening past the desktop breakpoint ends the modal state: the same single element becomes
+    // the sidebar, the trigger and backdrop are dropped, and the applied filter survives. The app
+    // settles that change asynchronously (matchMedia listener -> component callback -> re-render),
+    // so the modal state and everything derived from it are asserted eventually instead of read once
+    // from the class list immediately after the viewport change.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect.poll(() => filterPanelIsOpen(page),
+      { message: "the modal state ends at the desktop breakpoint", timeout: 10_000 }).toBe(false);
+    await expect(filterPanel(page), "the same element stays visible as the sidebar").toBeVisible();
+    await expect(filterPanel(page), "the sidebar keeps no dialog role").not.toHaveAttribute("role");
+    await expect(filterPanel(page), "the sidebar keeps no aria-modal contract").not.toHaveAttribute("aria-modal");
+    await expect(filterBackdrop(page), "the backdrop is dropped with the modal state").toHaveCount(0);
+    await expect(filterTrigger(page), "the trigger is dropped at the desktop width").toBeHidden();
+    await expect(page.locator(".filter-panel-actions"), "the action row is dropped with the modal state")
+      .toHaveCount(0);
+    await expect(page.locator("#listings-make-filter")).toHaveCount(1);
+    await expectChipTexts(page, ["Make: Tesla"]);
+    await expect(page.locator("#listings-make-filter")).toHaveValue("Tesla");
+
+    // Focus is not stranded: it stays inside the panel that remains on screen. The focus repair runs
+    // in the same layout-change path as the modal state, so it is polled with the same patience.
+    await expect.poll(() => activePanelFocusState(page),
+      { message: "focus stays in the sidebar after widening", timeout: 10_000 })
+      .toMatchObject({ insidePanel: true });
+    expect(requestedQueries.length, "the breakpoint change must not refetch listings").toBe(requestsAfterMake);
+
+    // Narrowing back re-arms the modal layout without duplicating the controls.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(filterPanel(page), "the sidebar becomes the hidden modal again").toBeHidden();
+    await expect(filterTrigger(page)).toBeVisible();
+    await expect(filterTrigger(page)).toHaveAttribute("aria-expanded", "false");
+    await expect(page.locator("#listings-make-filter")).toHaveCount(1);
+    await expectChipTexts(page, ["Make: Tesla"]);
+    await expect.poll(async () => await page.evaluate(() => {
+      const active = document.activeElement;
+      return active instanceof HTMLElement ? (active.id ?? active.tagName.toLowerCase()) : "none";
+    }), { message: "narrowing must not leave focus on a hidden control", timeout: 10_000 })
+      .not.toBe("listings-make-filter");
+
+    await openFilterPanel(page);
+    await expect(page.locator("#listings-make-filter")).toHaveValue("Tesla");
+    await closeFilterPanelWithResults(page);
+    expect(requestedQueries.length, "the narrow/wide transition must not add listings requests").toBe(requestsAfterMake);
+  });
+
+  test("panel Show results keeps sort and applied filters, Clear filters resets drafts only when nothing is applied", async ({ page }) => {
+    const requestedQueries: string[] = [];
+    await page.setViewportSize({ width: 390, height: 844 });
+    await mockFilterableListingsRoutes(page, createChipFixture(), requestedQueries);
+    await gotoApp(page, "/listings", ".listings-page");
+    await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
+
+    // The sort selector stays in the header; the panel must not change it.
+    await page.locator("#listings-sort-filter").selectOption("year-desc");
+    await expect(page.locator(".pagination-indicator")).toHaveText("Page 1 of 5");
+    await page.getByRole("button", { name: "Next" }).click();
+    await expect(page.locator(".pagination-indicator")).toHaveText("Page 2 of 5");
+
+    await openFilterPanel(page);
+    const requestsBeforeRanges = requestedQueries.length;
+
+    // Each range group keeps its own commit contract: Enter in the year field applies the year bound
+    // in exactly one request while the mileage draft is still untouched.
+    await page.locator("#listings-year-from").fill("2036");
+    await page.locator("#listings-year-from").press("Enter");
+    await expect.poll(() => requestedQueries.length).toBe(requestsBeforeRanges + 1);
+    expect(Object.fromEntries(lastQuery(requestedQueries))).toMatchObject({
+      yearFrom: "2036", sort: "year-desc", page: "1",
+    });
+    expect(lastQuery(requestedQueries).has("mileageTo")).toBe(false);
+
+    // The remaining draft is committed by the panel action together with the already applied year
+    // bound, in one further request.
+    await page.locator("#listings-mileage-to").fill("20000");
+    const requestsBeforeApply = requestedQueries.length;
+    await showResultsButton(page).click();
+    await expect.poll(() => requestedQueries.length).toBe(requestsBeforeApply + 1);
+    expect(Object.fromEntries(lastQuery(requestedQueries))).toMatchObject({
+      yearFrom: "2036", mileageTo: "20000", sort: "year-desc", page: "1",
+    });
+    await expectFilterPanelClosed(page);
+    await expect(page.locator("#listings-sort-filter")).toHaveValue("year-desc");
+    // Four of the five remaining model years survive the mileage bound, so the applied pair
+    // collapses the five result pages back to one and page 2 is no longer reachable.
+    await expect(page.locator(".pagination-indicator")).toHaveText("Page 1 of 1");
+    await expectChipTexts(page, ["Model year from: 2036", "Mileage to (km): 20000"]);
+    await expect(page.locator(".filter-chip-remove")).toHaveCount(2);
+    await expect(page.getByRole("button", { name: "Next" })).toBeDisabled();
+
+    // Reopening keeps both applied bounds in the controls and keeps the trigger badge in sync.
+    await openFilterPanel(page);
+    await expect(page.locator("#listings-year-from")).toHaveValue("2036");
+    await expect(page.locator("#listings-mileage-to")).toHaveValue("20000");
+    await expect(filterTrigger(page).locator(".filter-trigger-badge")).toHaveText("2");
+    await expect(filterTrigger(page)).toHaveAccessibleName("Filters, 2 active filters");
+
+    // A second Show results over unchanged drafts adds no request.
+    const requestsBeforeReapply = requestedQueries.length;
+    await showResultsButton(page).click();
+    await page.waitForTimeout(400);
+    expect(requestedQueries.length, "re-applying unchanged drafts must not fetch").toBe(requestsBeforeReapply);
+    await expectFilterPanelClosed(page);
+    await expectChipTexts(page, ["Model year from: 2036", "Mileage to (km): 20000"]);
+
+    // Clear filters removes every applied filter and its drafts, keeps the sort, and leaves the
+    // page on 1. It does not close the panel, so the buyer can keep editing.
+    await openFilterPanel(page);
+    await page.locator("#listings-fuel-filter").selectOption("Electric");
+    await expectChipTexts(page, [
+      "Model year from: 2036",
+      "Mileage to (km): 20000",
+      "Fuel: Electric",
+    ]);
+    const requestsBeforeClear = requestedQueries.length;
+    await panelClearButton(page).click();
+    await expect.poll(() => requestedQueries.length).toBe(requestsBeforeClear + 1);
+    expect(Object.fromEntries(lastQuery(requestedQueries))).toMatchObject({ sort: "year-desc", page: "1" });
+    expect(lastQuery(requestedQueries).has("yearFrom")).toBe(false);
+    expect(lastQuery(requestedQueries).has("mileageTo")).toBe(false);
+    expect(lastQuery(requestedQueries).has("fuelType")).toBe(false);
+    await expectChipTexts(page, []);
+    await expect(page.locator("#listings-year-from")).toHaveValue("");
+    await expect(page.locator("#listings-mileage-to")).toHaveValue("");
+    await expect(page.locator("#listings-fuel-filter")).toHaveValue("");
+    await expect(page.locator("#listings-sort-filter")).toHaveValue("year-desc");
+    await expect(page.locator(".pagination-indicator")).toHaveText("Page 1 of 5");
+    await expect(filterPanel(page)).toBeVisible();
+    await expect(filterTrigger(page).locator(".filter-trigger-badge")).toHaveCount(0);
+
+    // With nothing applied, Clear filters only discards the typed drafts and issues no request.
+    // The make draft never applies on its own and the mileage draft is rejected, so the blur that
+    // the Clear click itself causes cannot commit anything in the background.
+    await page.locator("#listings-make-filter").fill("BMW");
+    await page.locator("#listings-mileage-from").fill("abc");
+    await expect(page.locator("#listings-mileage-error")).toBeVisible();
+    await expectChipTexts(page, [], "a typed combobox draft must not become a chip");
+    const requestsDuringDrafts = requestedQueries.length;
+    await panelClearButton(page).click();
+    await page.waitForTimeout(400);
+    expect(requestedQueries.length, "clearing drafts-only state must not fetch").toBe(requestsDuringDrafts);
+    await expect(page.locator("#listings-make-filter")).toHaveValue("");
+    await expect(page.locator("#listings-mileage-from")).toHaveValue("");
+    await expect(page.locator("#listings-mileage-error")).toHaveCount(0);
+    await expectChipTexts(page, []);
+
+    await closeFilterPanelWithResults(page);
+  });
+
+  // The year group and the mileage group stay independent on blur and Enter, as they were before the
+  // panel existed: a rejected draft never applies itself and never queries anything, while the other
+  // group's valid draft still applies. Show results is the panel action that refuses a half range and
+  // keeps the panel open beside the rejected draft.
+  test("an invalid year draft applies nothing while the mileage group still applies on its own commit", async ({ page }) => {
+    const requestedQueries: string[] = [];
+    await page.setViewportSize({ width: 390, height: 844 });
+    await mockFilterableListingsRoutes(page, createPanelFixture(), requestedQueries);
+    await gotoApp(page, "/listings", ".listings-page");
+    await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
+
+    await openFilterPanel(page);
+    const yearFrom = page.locator("#listings-year-from");
+    const mileageFrom = page.locator("#listings-mileage-from");
+    const requestsAfterLoad = requestedQueries.length;
+
+    // The rejected year draft is reported by its own group and sends no request, while typing and on
+    // blur.
+    await yearFrom.fill("abc");
+    await yearFrom.press("Tab");
+    await page.waitForTimeout(400);
+    expect(requestedQueries.length, "an invalid year draft must not fetch listings").toBe(requestsAfterLoad);
+    await expect(page.locator("#listings-year-range-error")).toBeVisible();
+    await expect(yearFrom).toHaveValue("abc");
+    await expect(yearFrom).toHaveAttribute("aria-invalid", "true");
+    await expectChipTexts(page, [], "a rejected draft must not create a chip");
+
+    // The mileage group is untouched by that draft: Enter applies it and fetches exactly once, while
+    // the year draft stays a draft with no bound in the query and no chip.
+    await mileageFrom.fill("3000");
+    await mileageFrom.press("Enter");
+    await expect.poll(() => requestedQueries.length).toBe(requestsAfterLoad + 1);
+    expect(Object.fromEntries(lastQuery(requestedQueries))).toMatchObject({ mileageFrom: "3000", page: "1" });
+    expect(lastQuery(requestedQueries).has("yearFrom")).toBe(false);
+    await expectChipTexts(page, ["Mileage from (km): 3000"]);
+    await expect(yearFrom).toHaveValue("abc");
+    await expect(page.locator("#listings-year-range-error")).toBeVisible();
+
+    // Show results refuses the half range: the panel stays open next to the accessible error, the
+    // applied mileage bound survives, and no request is added.
+    await showResultsButton(page).click();
+    await page.waitForTimeout(400);
+    expect(requestedQueries.length, "Show results must not apply a range with a rejected draft")
+      .toBe(requestsAfterLoad + 1);
+    await expect(filterPanel(page)).toBeVisible();
+    await expect(page.locator("#listings-year-range-error")).toBeVisible();
+    await expectChipTexts(page, ["Mileage from (km): 3000"]);
+
+    // Correcting the rejected draft applies the year bound in exactly one further request and closes
+    // the panel, with both applied bounds in the same query and the same chip row.
+    await yearFrom.fill("2019");
+    await showResultsButton(page).click();
+    await expect.poll(() => requestedQueries.length).toBe(requestsAfterLoad + 2);
+    expect(Object.fromEntries(lastQuery(requestedQueries))).toMatchObject({
+      yearFrom: "2019", mileageFrom: "3000", page: "1",
+    });
+    expect(requestedQueries.filter(query => query.includes("yearFrom=2019")).length,
+      "the corrected year bound must be requested exactly once").toBe(1);
+    await expectFilterPanelClosed(page);
+    await expectChipTexts(page, ["Model year from: 2019", "Mileage from (km): 3000"]);
+  });
+
+  test("an invalid mileage draft applies nothing while the year group still applies in the panel and in the sidebar", async ({ page }) => {
+    const requestedQueries: string[] = [];
+    await mockFilterableListingsRoutes(page, createPanelFixture(), requestedQueries);
+
+    for (const viewportSize of [{ width: 390, height: 844 }, { width: 1440, height: 900 }]) {
+      await page.setViewportSize(viewportSize);
+      await gotoApp(page, "/listings", ".listings-page");
+      await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
+      await openFilterPanelWhenModal(page);
+
+      const yearFrom = page.locator("#listings-year-from");
+      const mileageFrom = page.locator("#listings-mileage-from");
+      const requestsBeforeDrafts = requestedQueries.length;
+
+      // The rejected mileage draft keeps its own localized error and issues no request on blur.
+      await mileageFrom.fill("12.5");
+      await mileageFrom.press("Tab");
+      await page.waitForTimeout(400);
+      expect(requestedQueries.length, `a rejected mileage draft must not fetch at ${viewportSize.width}px`)
+        .toBe(requestsBeforeDrafts);
+      await expect(page.locator("#listings-mileage-error")).toBeVisible();
+      await expect(mileageFrom).toHaveValue("12.5");
+      await expect(mileageFrom).toHaveAttribute("aria-invalid", "true");
+      await expectChipTexts(page, [], "a rejected draft must not create a chip");
+
+      // The year group is independent: Enter applies the valid bound in exactly one request even while
+      // the mileage draft is rejected, and that mileage bound stays out of the query.
+      await yearFrom.fill("2017");
+      await yearFrom.press("Enter");
+      await expect.poll(() => requestedQueries.length).toBe(requestsBeforeDrafts + 1);
+      expect(Object.fromEntries(lastQuery(requestedQueries))).toMatchObject({ yearFrom: "2017", page: "1" });
+      expect(lastQuery(requestedQueries).has("mileageFrom")).toBe(false);
+      await expectChipTexts(page, ["Model year from: 2017"]);
+      await expect(page.locator("#listings-mileage-error")).toBeVisible();
+
+      // In the modal layout Show results refuses the half range and keeps the panel open; the sidebar
+      // offers no such action row.
+      if (viewportSize.width < 1024) {
+        await showResultsButton(page).click();
+        await page.waitForTimeout(400);
+        expect(requestedQueries.length, `Show results must not apply a rejected draft at ${viewportSize.width}px`)
+          .toBe(requestsBeforeDrafts + 1);
+        await expect(filterPanel(page)).toBeVisible();
+      }
+
+      // Correcting the mileage and tabbing out of it applies that bound in one further request, and
+      // both applied bounds stay coherent in the query, the controls, and the chip row.
+      await mileageFrom.fill("5000");
+      await mileageFrom.press("Tab");
+      await expect.poll(() => requestedQueries.length).toBe(requestsBeforeDrafts + 2);
+      expect(Object.fromEntries(lastQuery(requestedQueries))).toMatchObject({
+        yearFrom: "2017", mileageFrom: "5000", page: "1",
+      });
+      // Both viewports share one request log, so the exactly-once claim is scoped to the requests
+      // this iteration issued; the same bound is legitimately requested once per viewport.
+      const requestsInThisViewport = requestedQueries.slice(requestsBeforeDrafts);
+      expect(requestsInThisViewport.filter(query => query.includes("mileageFrom=5000")).length,
+        `the corrected mileage bound must be requested exactly once at ${viewportSize.width}px`).toBe(1);
+      await expectChipTexts(page, ["Model year from: 2017", "Mileage from (km): 5000"]);
+      await expect(page.locator("#listings-mileage-error")).toHaveCount(0);
+      await expect(yearFrom).toHaveAttribute("aria-invalid", "false");
+      await expect(mileageFrom).toHaveValue("5000");
+
+      await closeFilterPanelIfOpen(page);
+    }
+  });
+
+  test("panel trigger, title, close, Show results, and Clear filters are named in EN, UK, and RU", async ({ page }) => {
+    await mockFilterableListingsRoutes(page, createPanelFixture(), []);
+
+    const locales = [
+      {
+        label: "en", preferences: DEFAULT_PREFERENCES, filters: "Filters", close: "Close filters",
+        apply: "Show results", clear: "Clear filters", badge: "Filters, 3 active filters",
+        make: "Make", yearGroup: "Model year", transmission: "Transmission",
+        yearFromKind: "Model year from", mileageFromKind: "Mileage from (km)",
+      },
+      {
+        label: "uk", preferences: { Language: "uk", RegionalFormat: "uk-UA", CurrencyCode: "UAH" },
+        filters: "Фільтри", close: "Закрити фільтри", apply: "Показати результати",
+        clear: "Скинути фільтри", badge: "Фільтри, Активних фільтрів: 3",
+        make: "Марка", yearGroup: "Рік випуску", transmission: "Коробка",
+        yearFromKind: "Рік випуску від", mileageFromKind: "Пробіг від (км)",
+      },
+      {
+        label: "ru", preferences: { Language: "ru", RegionalFormat: "ru-RU", CurrencyCode: "UAH" },
+        filters: "Фильтры", close: "Закрыть фильтры", apply: "Показать результаты",
+        clear: "Сбросить фильтры", badge: "Фильтры, Активных фильтров: 3",
+        make: "Марка", yearGroup: "Год выпуска", transmission: "Коробка",
+        yearFromKind: "Год выпуска от", mileageFromKind: "Пробег от (км)",
+      },
+    ];
+
+    for (const locale of locales) {
+      for (const viewportSize of [{ width: 390, height: 844 }, { width: 1440, height: 900 }]) {
+        await page.setViewportSize(viewportSize);
+        await gotoApp(page, "/listings", ".listings-page");
+        await seedPreferences(page, locale.preferences, ".listings-page");
+
+        const isModal = viewportSize.width < 1024;
+        if (isModal) {
+          // Before any filter is applied the trigger carries only its own localized name.
+          await expect(filterTrigger(page), `${locale.label} trigger name at ${viewportSize.width}px`)
+            .toHaveAccessibleName(locale.filters);
+          await openFilterPanel(page);
+        }
+
+        // Three applied filters so the trigger badge and its count name are exercised.
+        await selectComboboxOption(page, page.locator("#listings-make-filter"), "Tesla");
+        await page.locator("#listings-year-from").fill("2019");
+        await page.locator("#listings-year-from").press("Enter");
+        await page.locator("#listings-mileage-from").fill("3000");
+        await page.locator("#listings-mileage-from").press("Enter");
+        await expectChipTexts(page, [
+          `${locale.make}: Tesla`,
+          `${locale.yearFromKind}: 2019`,
+          `${locale.mileageFromKind}: 3000`,
+        ], `${locale.label} applied chip labels at ${viewportSize.width}px`);
+
+        await expect(page.getByRole("group", { name: locale.yearGroup }), `${locale.label} year group name`)
+          .toBeVisible();
+        await expect(page.locator("#listings-transmission-filter"), `${locale.label} transmission name`)
+          .toHaveAccessibleName(locale.transmission);
+        await expect(filterPanel(page).getByRole("heading", { name: locale.filters }),
+          `${locale.label} panel title`).toBeVisible();
+
+        if (isModal) {
+          await expect(filterTrigger(page), `${locale.label} trigger count name`)
+            .toHaveAccessibleName(locale.badge);
+          await expect(filterTrigger(page).locator(".filter-trigger-label")).toHaveText(locale.filters);
+          await expect(filterTrigger(page).locator(".filter-trigger-badge")).toHaveText("3");
+          await expect(filterPanelCloseButton(page, locale.close), `${locale.label} close action name`)
+            .toHaveAccessibleName(locale.close);
+          await expect(showResultsButton(page, locale.apply), `${locale.label} primary action name`)
+            .toHaveAccessibleName(locale.apply);
+          await expect(panelClearButton(page, locale.clear), `${locale.label} reset action name`)
+            .toHaveAccessibleName(locale.clear);
+          await closeFilterPanelWithResults(page, locale.apply);
+          // The trigger keeps the localized count name after the panel closes.
+          await expect(filterTrigger(page), `${locale.label} trigger name after closing`)
+            .toHaveAccessibleName(locale.badge);
+        } else {
+          await expect(filterTrigger(page), `${locale.label} no trigger at desktop width`).toBeHidden();
+          await expect(page.getByRole("button", { name: locale.close, exact: true }),
+            `${locale.label} no close action in the sidebar`).toHaveCount(0);
+          await expect(page.getByRole("button", { name: locale.apply, exact: true }),
+            `${locale.label} no Show results action in the sidebar`).toHaveCount(0);
+          await expect(page.locator(".filter-panel-actions"),
+            `${locale.label} no action row in the sidebar`).toHaveCount(0);
+          // At desktop widths the only reset action is the chip-row one, with the same name.
+          await expect(page.getByRole("button", { name: locale.clear, exact: true }),
+            `${locale.label} chip-row reset name`).toHaveAccessibleName(locale.clear);
+        }
+      }
+    }
+  });
+
+  test("filter panel controls have unique ids and no overflow at 390, 768, and 1440 with populated chips", async ({ page }) => {
+    await mockFilterableListingsRoutes(page, createChipFixture(), []);
+
+    for (const viewportSize of [{ width: 390, height: 844 }, { width: 768, height: 900 }, { width: 1440, height: 900 }]) {
+      await page.setViewportSize(viewportSize);
+      await gotoApp(page, "/listings", ".listings-page");
+      await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
+      await applyEveryFilter(page);
+      await openFilterPanelWhenModal(page);
+
+      const duplicates = await page.evaluate(() => {
+        const counts = new Map<string, number>();
+        for (const element of Array.from(document.querySelectorAll("[id]"))) {
+          counts.set(element.id, (counts.get(element.id) ?? 0) + 1);
+        }
+
+        return Array.from(counts.entries()).filter(([, count]) => count > 1).map(([id]) => id);
+      });
+      expect(duplicates, `duplicate element ids at ${viewportSize.width}px`).toEqual([]);
+
+      // One panel and one of every control, in either layout.
+      await expect(filterPanel(page)).toHaveCount(1);
+      for (const selector of [
+        "#listings-make-filter", "#listings-location-filter", "#listings-year-from", "#listings-year-to",
+        "#listings-mileage-from", "#listings-mileage-to", "#listings-fuel-filter", "#listings-transmission-filter",
+      ]) {
+        await expect(page.locator(selector), `${selector} appears once at ${viewportSize.width}px}`).toHaveCount(1);
+      }
+      await expect(page.locator(".filter-panel-actions"), `action row count at ${viewportSize.width}px`)
+        .toHaveCount(viewportSize.width < 1024 ? 1 : 0);
+
+      const overflow = await page.evaluate(() => Math.max(0, document.documentElement.scrollWidth - window.innerWidth));
+      expect(overflow, `horizontal overflow at ${viewportSize.width}px`).toBe(0);
+
+      await expectChipTexts(page, [
+        "Make: Tesla", "Model: Model 3", "Location: Kyiv, Ukraine",
+        "Model year from: 2003", "Model year to: 2032",
+        "Mileage from (km): 5000", "Mileage to (km): 20000",
+        "Fuel: Electric", "Transmission: Automatic",
+      ], `chips stay populated at ${viewportSize.width}px`);
+
+      const chips = page.locator(".filter-chip");
+      await expect(chips, `chip count at ${viewportSize.width}px`).toHaveCount(9);
+      for (let index = 0; index < 9; index++) {
+        const box = await chips.nth(index).boundingBox();
+        expect(box, `chip ${index} bounds at ${viewportSize.width}px`).not.toBeNull();
+        expect(box!.x, `chip ${index} left edge at ${viewportSize.width}px`).toBeGreaterThanOrEqual(0);
+        expect(Math.ceil(box!.x + box!.width), `chip ${index} right edge at ${viewportSize.width}px`)
+          .toBeLessThanOrEqual(viewportSize.width);
+      }
+
+      // The panel's own controls stay inside the viewport while the chips are populated.
+      for (const selector of [
+        "#listings-make-filter", "#listings-year-from", "#listings-mileage-to", "#listings-transmission-filter",
+      ]) {
+        const box = await page.locator(selector).boundingBox();
+        expect(box, `${selector} bounds at ${viewportSize.width}px`).not.toBeNull();
+        expect(Math.ceil(box!.x + box!.width), `${selector} right edge at ${viewportSize.width}px`)
+          .toBeLessThanOrEqual(viewportSize.width);
+      }
+
+      await closeFilterPanelIfOpen(page);
+      if (viewportSize.width < 1024) {
+        await expect(filterPanel(page), `modal panel closes cleanly at ${viewportSize.width}px`).toBeHidden();
+        await expect(filterTrigger(page), `trigger is collapsed at ${viewportSize.width}px`)
+          .toHaveAttribute("aria-expanded", "false");
+      } else {
+        // Desktop keeps the persistent sidebar: the same single element stays visible with every
+        // control reachable, and it is never in the modal state.
+        await expect(filterPanel(page), `panel stays visible as the sidebar at ${viewportSize.width}px`)
+          .toBeVisible();
+        expect(await filterPanelIsOpen(page), `the sidebar is never a modal at ${viewportSize.width}px`)
+          .toBe(false);
+        await expect(filterTrigger(page), `no trigger at ${viewportSize.width}px`).toBeHidden();
+        await expect(page.locator(".filter-panel-actions"), `no action row at ${viewportSize.width}px`)
+          .toHaveCount(0);
       }
     }
   });

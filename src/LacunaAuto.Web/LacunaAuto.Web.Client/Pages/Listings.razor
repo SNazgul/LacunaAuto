@@ -12,8 +12,13 @@
 
 <PageTitle>@Localizer["Search"] - Lacuna Auto</PageTitle>
 
+@{
+    var appliedChips = GetAppliedFilterChips();
+    var appliedFilterCount = appliedChips.Count;
+}
+
 <div class="listings-page" aria-busy="@(_isLoading ? "true" : "false")" data-lacuna-loading="@(_isLoading ? "true" : "false")">
-    <header class="page-header">
+    <header class="page-header" inert="@BackgroundInertValue()">
         <button class="back-button" type="button" aria-label="@Localizer["Home"]" @onclick="NavigateBack">
             <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path d="M14.5 5L7.5 12L14.5 19" />
@@ -48,6 +53,48 @@
                     <option value="@_sortYearDesc">@Localizer["ModelYearNewestFirst"]</option>
                     <option value="@_sortYearAsc">@Localizer["ModelYearOldestFirst"]</option>
                 </select>
+            </div>
+            <button type="button"
+                    class="filter-trigger"
+                    aria-controls="listings-filter-panel"
+                    aria-expanded="@ToAriaBoolean(_isFilterPanelOpen)"
+                    aria-label="@FilterTriggerAriaText(appliedFilterCount)"
+                    @onclick="OpenFilterPanelAsync">
+                <svg class="filter-trigger-icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M4 6H20M7 12H17M10 18H14" />
+                </svg>
+                <span class="filter-trigger-label">@Localizer["Filters"]</span>
+                @if (appliedFilterCount > 0)
+                {
+                    <span class="filter-trigger-badge" aria-hidden="true">@appliedFilterCount</span>
+                }
+            </button>
+        </div>
+    </header>
+
+    <div class="listings-body">
+        @if (_isFilterPanelOpen)
+        {
+            <div class="filter-backdrop"
+                 aria-hidden="true"
+                 data-lacuna-filter-interactive="true"
+                 @onclick="CloseFilterPanelAsync"></div>
+        }
+
+        <aside id="listings-filter-panel"
+               class="filter-panel @(_isFilterPanelOpen ? "is-open" : null)"
+               role="@(_isFilterPanelOpen ? "dialog" : null)"
+               aria-modal="@(_isFilterPanelOpen ? "true" : null)"
+               aria-labelledby="listings-filter-panel-title"
+               tabindex="-1"
+               @onkeydown="OnFilterPanelKeyDownAsync">
+            <div class="filter-panel-header">
+                <h2 class="filter-panel-title" id="listings-filter-panel-title">@Localizer["Filters"]</h2>
+                <button class="filter-panel-close" type="button" aria-label="@Localizer["CloseFilters"]" @onclick="CloseFilterPanelAsync">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M6 6L12 12L18 6M18 18L12 12L6 18" />
+                    </svg>
+                </button>
             </div>
             <div class="make-filter">
                 <label class="visually-hidden" for="listings-make-filter">@Localizer["Make"]</label>
@@ -259,6 +306,44 @@
                     </div>
                 }
             </div>
+            <div class="mileage-filter" role="group" aria-labelledby="listings-mileage-heading">
+                <span class="mileage-filter-heading" id="listings-mileage-heading">@Localizer["MileageRange"]</span>
+                <div class="mileage-filter-fields">
+                    <label class="visually-hidden" for="listings-mileage-from">@Localizer["MileageFrom"]</label>
+                    <input id="listings-mileage-from"
+                           class="mileage-filter-input"
+                           type="text"
+                           inputmode="numeric"
+                           autocomplete="off"
+                           placeholder="@Localizer["MileageFromPlaceholder"]"
+                           aria-describedby="@MileageErrorDescriptionId()"
+                           aria-invalid="@ToAriaBoolean(_mileageRangeError is not null)"
+                           value="@_mileageFromDraft"
+                           @oninput="OnMileageFromInput"
+                           @onblur="OnMileageBoundBlurAsync"
+                           @onkeydown="OnMileageBoundKeyDownAsync" />
+
+                    <span class="mileage-filter-separator" aria-hidden="true">–</span>
+
+                    <label class="visually-hidden" for="listings-mileage-to">@Localizer["MileageTo"]</label>
+                    <input id="listings-mileage-to"
+                           class="mileage-filter-input"
+                           type="text"
+                           inputmode="numeric"
+                           autocomplete="off"
+                           placeholder="@Localizer["MileageToPlaceholder"]"
+                           aria-describedby="@MileageErrorDescriptionId()"
+                           aria-invalid="@ToAriaBoolean(_mileageRangeError is not null)"
+                           value="@_mileageToDraft"
+                           @oninput="OnMileageToInput"
+                           @onblur="OnMileageBoundBlurAsync"
+                           @onkeydown="OnMileageBoundKeyDownAsync" />
+                </div>
+                @if (_mileageRangeError is not null)
+                {
+                    <p id="listings-mileage-error" class="mileage-filter-error" role="alert">@_mileageRangeError</p>
+                }
+            </div>
             <div class="fuel-filter">
                 <label class="visually-hidden" for="listings-fuel-filter">@Localizer["Fuel"]</label>
                 <select id="listings-fuel-filter"
@@ -320,125 +405,102 @@
             {
                 <div class="location-options-status" role="status">@Localizer["NoLocationsAvailable"]</div>
             }
-        </div>
-    </header>
 
-    <div class="mileage-filter" role="group" aria-labelledby="listings-mileage-heading">
-        <span class="mileage-filter-heading" id="listings-mileage-heading">@Localizer["MileageRange"]</span>
-        <div class="mileage-filter-fields">
-            <label class="visually-hidden" for="listings-mileage-from">@Localizer["MileageFrom"]</label>
-            <input id="listings-mileage-from"
-                   class="mileage-filter-input"
-                   type="text"
-                   inputmode="numeric"
-                   autocomplete="off"
-                   placeholder="@Localizer["MileageFromPlaceholder"]"
-                   aria-describedby="@MileageErrorDescriptionId()"
-                   aria-invalid="@ToAriaBoolean(_mileageRangeError is not null)"
-                   value="@_mileageFromDraft"
-                   @oninput="OnMileageFromInput"
-                   @onblur="OnMileageBoundBlurAsync"
-                   @onkeydown="OnMileageBoundKeyDownAsync" />
+            @if (_isFilterPanelOpen)
+            {
+                <div class="filter-panel-actions">
+                    <button type="button"
+                            class="filter-panel-clear"
+                            disabled="@_isLoading"
+                            @onclick="ClearAllAppliedFiltersAsync">
+                        @Localizer["ClearFilters"]
+                    </button>
+                    <button type="button"
+                            class="filter-panel-apply"
+                            @onclick="ShowResultsAsync">
+                        @Localizer["ShowResults"]
+                    </button>
+                </div>
+            }
+        </aside>
 
-            <span class="mileage-filter-separator" aria-hidden="true">–</span>
+        <div class="listings-main" inert="@BackgroundInertValue()">
+            @if (appliedChips.Count > 0)
+            {
+                <div class="applied-filters" role="group" aria-labelledby="listings-applied-filters-label">
+                    <span class="applied-filters-label" id="listings-applied-filters-label">@Localizer["AppliedFilters"]</span>
+                    <ul class="applied-filter-chips">
+                        @foreach (var chip in appliedChips)
+                        {
+                            <li class="filter-chip">
+                                <span class="filter-chip-text">
+                                    <span class="filter-chip-kind">@($"{chip.KindLabel}:")</span>
+                                    <span class="filter-chip-value">@chip.ValueText</span>
+                                </span>
+                                <button type="button"
+                                        class="filter-chip-remove"
+                                        aria-label="@RemoveFilterChipAriaText(chip)"
+                                        disabled="@_isLoading"
+                                        @onclick="() => RemoveAppliedFilterChipAsync(chip.Kind)">
+                                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                                        <path d="M6 6L12 12L18 6M18 18L12 12L6 18" />
+                                    </svg>
+                                </button>
+                            </li>
+                        }
+                    </ul>
+                    <button type="button"
+                            class="clear-filters-button"
+                            disabled="@_isLoading"
+                            @onclick="ClearAllAppliedFiltersAsync">
+                        @Localizer["ClearFilters"]
+                    </button>
+                </div>
+            }
 
-            <label class="visually-hidden" for="listings-mileage-to">@Localizer["MileageTo"]</label>
-            <input id="listings-mileage-to"
-                   class="mileage-filter-input"
-                   type="text"
-                   inputmode="numeric"
-                   autocomplete="off"
-                   placeholder="@Localizer["MileageToPlaceholder"]"
-                   aria-describedby="@MileageErrorDescriptionId()"
-                   aria-invalid="@ToAriaBoolean(_mileageRangeError is not null)"
-                   value="@_mileageToDraft"
-                   @oninput="OnMileageToInput"
-                   @onblur="OnMileageBoundBlurAsync"
-                   @onkeydown="OnMileageBoundKeyDownAsync" />
-        </div>
-        @if (_mileageRangeError is not null)
-        {
-            <p id="listings-mileage-error" class="mileage-filter-error" role="alert">@_mileageRangeError</p>
-        }
-    </div>
-
-    @{
-        var appliedChips = GetAppliedFilterChips();
-    }
-    @if (appliedChips.Count > 0)
-    {
-        <div class="applied-filters" role="group" aria-labelledby="listings-applied-filters-label">
-            <span class="applied-filters-label" id="listings-applied-filters-label">@Localizer["AppliedFilters"]</span>
-            <ul class="applied-filter-chips">
-                @foreach (var chip in appliedChips)
+            <div class="listings-content" role="region" aria-labelledby="listings-results-heading">
+                <h2 id="listings-results-heading" class="visually-hidden" tabindex="-1" @ref="_resultsHeading">@Localizer["Results"]</h2>
+                @if (_isLoading)
                 {
-                    <li class="filter-chip">
-                        <span class="filter-chip-text">
-                            <span class="filter-chip-kind">@($"{chip.KindLabel}:")</span>
-                            <span class="filter-chip-value">@chip.ValueText</span>
-                        </span>
-                        <button type="button"
-                                class="filter-chip-remove"
-                                aria-label="@RemoveFilterChipAriaText(chip)"
-                                disabled="@_isLoading"
-                                @onclick="() => RemoveAppliedFilterChipAsync(chip.Kind)">
-                            <svg viewBox="0 0 24 24" aria-hidden="true">
-                                <path d="M6 6L12 12L18 6M18 18L12 12L6 18" />
-                            </svg>
-                        </button>
-                    </li>
+                    <span class="visually-hidden" role="status">@Localizer["Loading"]</span>
+                    @for (var i = 0; i < 4; i++)
+                    {
+                        <SkeletonCard />
+                    }
                 }
-            </ul>
-            <button type="button"
-                    class="clear-filters-button"
-                    disabled="@_isLoading"
-                    @onclick="ClearAllAppliedFiltersAsync">
-                @Localizer["ClearFilters"]
-            </button>
+                else if (_hasError || _listings.Count == 0)
+                {
+                    <BrowsingFeedback HasError="_hasError" OnRetry="LoadAsync" />
+                }
+                else
+                {
+                    @foreach (var listing in _listings)
+                    {
+                        <VehicleListingCard @key="listing.Id" Model="listing" OnClick="() => NavigateToDetails(listing.Id)" />
+                    }
+                }
+            </div>
+
+            @if (!_isLoading && !_hasError && _totalCount > 0)
+            {
+                <nav class="pagination-controls" aria-label="@Localizer["ListingsPagination"]">
+                    <button type="button"
+                            class="pagination-button"
+                            @onclick="GoToPreviousPage"
+                            disabled="@(!CanGoToPreviousPage())">
+                        @Localizer["Previous"]
+                    </button>
+                    <span class="pagination-indicator">@PageIndicatorText()</span>
+                    <button type="button"
+                            class="pagination-button"
+                            @onclick="GoToNextPage"
+                            disabled="@(!CanGoToNextPage())">
+                        @Localizer["Next"]
+                    </button>
+                </nav>
+            }
         </div>
-    }
-
-    <div class="listings-content" role="region" aria-labelledby="listings-results-heading">
-        <h2 id="listings-results-heading" class="visually-hidden" tabindex="-1" @ref="_resultsHeading">@Localizer["Results"]</h2>
-        @if (_isLoading)
-        {
-            <span class="visually-hidden" role="status">@Localizer["Loading"]</span>
-            @for (var i = 0; i < 4; i++)
-            {
-                <SkeletonCard />
-            }
-        }
-        else if (_hasError || _listings.Count == 0)
-        {
-            <BrowsingFeedback HasError="_hasError" OnRetry="LoadAsync" />
-        }
-        else
-        {
-            @foreach (var listing in _listings)
-            {
-                <VehicleListingCard @key="listing.Id" Model="listing" OnClick="() => NavigateToDetails(listing.Id)" />
-            }
-        }
     </div>
-
-    @if (!_isLoading && !_hasError && _totalCount > 0)
-    {
-        <nav class="pagination-controls" aria-label="@Localizer["ListingsPagination"]">
-            <button type="button"
-                    class="pagination-button"
-                    @onclick="GoToPreviousPage"
-                    disabled="@(!CanGoToPreviousPage())">
-                @Localizer["Previous"]
-            </button>
-            <span class="pagination-indicator">@PageIndicatorText()</span>
-            <button type="button"
-                    class="pagination-button"
-                    @onclick="GoToNextPage"
-                    disabled="@(!CanGoToNextPage())">
-                @Localizer["Next"]
-            </button>
-        </nav>
-    }
 </div>
 
 @code {
@@ -448,6 +510,9 @@
     private const string _sortYearAsc = "year-asc";
     private const int _defaultPage = 1;
     private const int _pageSize = 8;
+    private const string _filterPanelSelector = "#listings-filter-panel";
+    private const string _filterTriggerSelector = ".filter-trigger";
+    private const string _wideLayoutMediaQuery = "(min-width: 1024px)";
 
     private readonly List<string> _availableMakes = [];
     private readonly List<string> _availableModels = [];
@@ -501,6 +566,11 @@
     private int _modelOptionsVersion;
     private int _locationOptionsVersion;
     private bool _focusResultsOnNextRender;
+    private bool _isFilterPanelOpen;
+    private bool _filterPanelOpenPending;
+    private bool _filterPanelClosedPending;
+    private bool _controlConsumedEscape;
+    private DotNetObjectReference<Listings>? _filterPanelInterop;
     private string? _pendingMakeOptionScrollId;
     private string? _pendingModelOptionScrollId;
     private string? _pendingLocationOptionScrollId;
@@ -510,6 +580,32 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (firstRender)
+        {
+            _filterPanelInterop = DotNetObjectReference.Create(this);
+            await JsRuntime.InvokeVoidAsync(
+                "lacunaListings.setupListingsFilterPanel",
+                _filterPanelInterop,
+                _filterPanelSelector,
+                _filterTriggerSelector,
+                _wideLayoutMediaQuery);
+        }
+
+        if (_filterPanelOpenPending)
+        {
+            _filterPanelOpenPending = false;
+            await JsRuntime.InvokeVoidAsync("lacunaListings.openListingsFilterPanel", _filterPanelSelector);
+        }
+
+        if (_filterPanelClosedPending)
+        {
+            _filterPanelClosedPending = false;
+            await JsRuntime.InvokeVoidAsync(
+                "lacunaListings.closeListingsFilterPanel",
+                _filterPanelSelector,
+                _filterTriggerSelector);
+        }
+
         if (_pendingMakeOptionScrollId is not null)
         {
             var optionId = _pendingMakeOptionScrollId;
@@ -799,6 +895,8 @@
 
     public void Dispose()
     {
+        _filterPanelInterop?.Dispose();
+        _filterPanelInterop = null;
         _activeRequest?.Cancel();
         _activeRequest?.Dispose();
         _activeModelOptionsRequest?.Cancel();
@@ -817,6 +915,103 @@
     private void NavigateToDetails(int id)
     {
         Navigation.NavigateTo($"/listings/{id}");
+    }
+
+    // One panel element and one applied/draft state serve both layouts. Below the desktop
+    // breakpoint the panel is a modal opened from the localized trigger; at desktop widths CSS
+    // presents the same element as the persistent left sidebar, so no control or draft is duplicated.
+    private Task OpenFilterPanelAsync()
+    {
+        if (_isFilterPanelOpen)
+        {
+            return Task.CompletedTask;
+        }
+
+        _isFilterPanelOpen = true;
+        _filterPanelOpenPending = true;
+        _controlConsumedEscape = false;
+        return Task.CompletedTask;
+    }
+
+    private Task CloseFilterPanelAsync()
+    {
+        if (!_isFilterPanelOpen)
+        {
+            return Task.CompletedTask;
+        }
+
+        _isFilterPanelOpen = false;
+        _filterPanelClosedPending = true;
+        return Task.CompletedTask;
+    }
+
+    // The mobile primary action validates the whole pending range set before it applies anything:
+    // an invalid year or mileage draft keeps the panel open next to its own accessible error and
+    // leaves the last applied results and query untouched, so one bad draft can never push the
+    // other bound through. When every draft is valid the whole set is applied in one pass, and a
+    // draft that the blur preceding this click (or an earlier Enter) already applied is recognised
+    // as unchanged, so no duplicate listings request is issued.
+    private async Task ShowResultsAsync()
+    {
+        var pendingRangesAreValid = await ApplyPendingRangesAsync();
+        if (!pendingRangesAreValid)
+        {
+            return;
+        }
+
+        await CloseFilterPanelAsync();
+    }
+
+    // Escape closes the open panel unless a combobox or range field already consumed the same key
+    // for its own popup or draft restore.
+    private async Task OnFilterPanelKeyDownAsync(KeyboardEventArgs args)
+    {
+        if (args.Key != "Escape")
+        {
+            return;
+        }
+
+        if (_controlConsumedEscape)
+        {
+            _controlConsumedEscape = false;
+            return;
+        }
+
+        if (!_isFilterPanelOpen)
+        {
+            return;
+        }
+
+        await CloseFilterPanelAsync();
+    }
+
+    // Crossing the desktop breakpoint turns the modal panel into the sidebar. The modal state ends
+    // without moving focus to the now-hidden trigger, so keyboard focus is never stranded.
+    [JSInvokable]
+    public async Task OnListingsFilterPanelLayoutChanged()
+    {
+        if (!_isFilterPanelOpen)
+        {
+            return;
+        }
+
+        _isFilterPanelOpen = false;
+        await InvokeAsync(StateHasChanged);
+    }
+
+    // While the mobile panel is open, the content behind it is inert: it is neither focusable nor
+    // clickable, so Tab and pointer interactions stay inside the dialog.
+    private string? BackgroundInertValue()
+    {
+        return _isFilterPanelOpen ? "true" : null;
+    }
+
+    private string FilterTriggerAriaText(int activeFilterCount)
+    {
+        var triggerLabel = Localizer["Filters"].Value;
+        return activeFilterCount == 0
+            ? triggerLabel
+            : $"{triggerLabel}, {Localizer["ActiveFiltersCount", activeFilterCount].Value}";
     }
 
     private async Task SelectMakeOptionAsync(FilterOption option)
@@ -955,6 +1150,7 @@
 
         if (args.Key == "Escape")
         {
+            _controlConsumedEscape = _isMakeOptionsOpen;
             RestoreMakeQueryToApplied();
             CloseMakeOptions();
             return;
@@ -1024,6 +1220,7 @@
 
         if (args.Key == "Escape")
         {
+            _controlConsumedEscape = _isModelOptionsOpen;
             RestoreModelQueryToApplied();
             CloseModelOptions();
             return;
@@ -1090,6 +1287,7 @@
 
         if (args.Key == "Escape")
         {
+            _controlConsumedEscape = _isLocationOptionsOpen;
             RestoreLocationQueryToApplied();
             CloseLocationOptions();
             return;
@@ -1129,35 +1327,77 @@
 
         if (args.Key == "Escape")
         {
+            // The first Escape restores the mileage drafts to the applied bounds; a second one
+            // (nothing left to restore) is left to the panel handler so it can close the panel.
+            _controlConsumedEscape = HasPendingMileageDraft();
             RestoreMileageDraftsToApplied();
             UpdateMileageRangeValidationError();
         }
     }
 
-    // Applied on blur/Enter only. Invalid input never triggers a listings request and
-    // never replaces the last valid results; a repeated commit of the same valid bounds
-    // (for example Enter followed by blur) does not fetch twice.
-    private async Task CommitMileageRangeAsync()
+    // The panel's primary action commits the whole pending range set: it applies the year and mileage
+    // bounds together in one listings request, and only when every draft in the set parses. A rejected
+    // draft keeps the panel open beside its own localized error and leaves the last applied results,
+    // filters, sort, and page untouched, so Show results never sends half of a range. Drafts a blur or
+    // Enter already applied are recognised as unchanged, so the click adds no request.
+    private async Task<bool> ApplyPendingRangesAsync()
     {
-        if (!TryParseMileageRangeDraft(out var mileageFrom, out var mileageTo, out var validationError))
+        var yearResult = ValidateYearRange();
+        var mileageIsValid = TryParseMileageRangeDraft(out var mileageFrom, out var mileageTo, out var mileageError);
+        _mileageRangeError = mileageError;
+        if (!yearResult.IsValid || !mileageIsValid)
         {
-            _mileageRangeError = validationError;
-            return;
+            return false;
         }
 
-        _mileageRangeError = null;
         _mileageFromDraft = mileageFrom?.ToString(CultureInfo.InvariantCulture) ?? string.Empty;
         _mileageToDraft = mileageTo?.ToString(CultureInfo.InvariantCulture) ?? string.Empty;
 
-        if (mileageFrom == _mileageFrom && mileageTo == _mileageTo)
+        var rangesChanged = yearResult.YearFrom != _appliedYearFrom ||
+            yearResult.YearTo != _appliedYearTo ||
+            mileageFrom != _mileageFrom ||
+            mileageTo != _mileageTo;
+        if (!rangesChanged)
         {
-            return;
+            return true;
+        }
+
+        _appliedYearFrom = yearResult.YearFrom;
+        _appliedYearTo = yearResult.YearTo;
+        _mileageFrom = mileageFrom;
+        _mileageTo = mileageTo;
+        _currentPage = _defaultPage;
+        await LoadAsync();
+        return true;
+    }
+
+    // Mileage blur/Enter commits the mileage group on its own, exactly as before the responsive panel
+    // existed: only its own bounds are validated and applied, a rejected draft shows the mileage error,
+    // issues no request, and leaves the applied year bounds and results untouched. Returns false when
+    // the mileage draft is rejected.
+    private async Task<bool> CommitMileageRangeAsync()
+    {
+        var mileageIsValid = TryParseMileageRangeDraft(out var mileageFrom, out var mileageTo, out var mileageError);
+        _mileageRangeError = mileageError;
+        if (!mileageIsValid)
+        {
+            return false;
+        }
+
+        _mileageFromDraft = mileageFrom?.ToString(CultureInfo.InvariantCulture) ?? string.Empty;
+        _mileageToDraft = mileageTo?.ToString(CultureInfo.InvariantCulture) ?? string.Empty;
+
+        var mileageChanged = mileageFrom != _mileageFrom || mileageTo != _mileageTo;
+        if (!mileageChanged)
+        {
+            return true;
         }
 
         _mileageFrom = mileageFrom;
         _mileageTo = mileageTo;
         _currentPage = _defaultPage;
         await LoadAsync();
+        return true;
     }
 
     private void UpdateMileageRangeValidationError()
@@ -1218,6 +1458,17 @@
         _mileageToDraft = _mileageTo?.ToString(CultureInfo.InvariantCulture) ?? string.Empty;
     }
 
+    // True when a mileage draft differs from the applied bounds or is currently rejected, so Escape
+    // has a real draft to restore before it may close the filter panel.
+    private bool HasPendingMileageDraft()
+    {
+        var appliedFrom = _mileageFrom?.ToString(CultureInfo.InvariantCulture) ?? string.Empty;
+        var appliedTo = _mileageTo?.ToString(CultureInfo.InvariantCulture) ?? string.Empty;
+        return _mileageRangeError is not null ||
+            _mileageFromDraft != appliedFrom ||
+            _mileageToDraft != appliedTo;
+    }
+
     private async Task OnSortSelectionChanged(ChangeEventArgs args)
     {
         _selectedSort = args.Value?.ToString() ?? string.Empty;
@@ -1254,24 +1505,27 @@
 
     // Invalid year input is rejected locally: no listings request is issued and the last valid
     // applied bounds (with their results, make/model/sort, and page) stay in place until the
-    // input is corrected. Typed text is never clamped or cleared.
-    private async Task ApplyYearRangeAsync()
+    // input is corrected. Typed text is never clamped or cleared. The year group commits on its own
+    // on blur or Enter, so an unrelated mileage draft — valid or rejected — never changes that.
+    private async Task<bool> ApplyYearRangeAsync()
     {
-        var result = ValidateYearRange();
-        if (!result.IsValid)
+        var yearResult = ValidateYearRange();
+        if (!yearResult.IsValid)
         {
-            return;
+            return false;
         }
 
-        if (result.YearFrom == _appliedYearFrom && result.YearTo == _appliedYearTo)
+        var yearChanged = yearResult.YearFrom != _appliedYearFrom || yearResult.YearTo != _appliedYearTo;
+        if (!yearChanged)
         {
-            return;
+            return true;
         }
 
-        _appliedYearFrom = result.YearFrom;
-        _appliedYearTo = result.YearTo;
+        _appliedYearFrom = yearResult.YearFrom;
+        _appliedYearTo = yearResult.YearTo;
         _currentPage = _defaultPage;
         await LoadAsync();
+        return true;
     }
 
     private YearRangeParseResult ValidateYearRange()
@@ -1517,14 +1771,14 @@
         await LoadAsync();
     }
 
-    // The reset button clears every applied filter while keeping the selected sort order, and
-    // cancels any in-flight model-options request the removed make would have left stale.
+    // The reset action clears every applied filter while keeping the selected sort order, and
+    // cancels any in-flight model-options request the removed make would have left stale. Drafts
+    // are cleared in the same pass even when nothing is applied yet, so a panel full of typed but
+    // unapplied values ends up empty; in that draft-only case no listings request is issued
+    // because the applied query cannot change.
     private async Task ClearAllAppliedFiltersAsync()
     {
-        if (GetAppliedFilterChips().Count == 0)
-        {
-            return;
-        }
+        var hadAppliedFilters = GetAppliedFilterChips().Count > 0;
 
         ClearSelectedMakeAndModelFilter();
         ClearSelectedLocationFilter();
@@ -1544,6 +1798,12 @@
         _selectedFuelType = string.Empty;
         _selectedTransmission = string.Empty;
         _currentPage = _defaultPage;
+
+        if (!hadAppliedFilters)
+        {
+            return;
+        }
+
         await LoadAsync();
     }
 

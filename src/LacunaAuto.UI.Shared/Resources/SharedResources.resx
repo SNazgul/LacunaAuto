@@ -303,6 +303,19 @@
   <data name="ChipMileageTo" xml:space="preserve">
     <value>Mileage to (km)</value>
   </data>
+  <!-- Listings responsive filter panel -->
+  <data name="Filters" xml:space="preserve">
+    <value>Filters</value>
+  </data>
+  <data name="CloseFilters" xml:space="preserve">
+    <value>Close filters</value>
+  </data>
+  <data name="ShowResults" xml:space="preserve">
+    <value>Show results</value>
+  </data>
+  <data name="ActiveFiltersCount" xml:space="preserve">
+    <value>{0} active filters</value>
+  </data>
   <data name="NotFound" xml:space="preserve">
     <value>Not found</value>
   </data>

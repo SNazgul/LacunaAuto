@@ -62,21 +62,19 @@
     color: var(--color-text-primary);
 }
 
+/* The header keeps only the keyword search, the sort selector, and the filter trigger, so the
+   same controls stay next to the results in both layouts. */
 .header-controls {
     flex: 1 0 100%;
     min-width: 0;
     width: 100%;
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: minmax(0, 1fr) auto;
     gap: var(--spacing-xs);
 }
 
-.sort-filter,
-.make-filter,
-.model-filter,
-.location-filter,
-.fuel-filter,
-.transmission-filter {
+.sort-filter {
+    grid-column: 1;
     min-width: 0;
     width: 100%;
 }
@@ -156,6 +154,250 @@
     cursor: not-allowed;
 }
 
+.filter-trigger {
+    grid-column: 2;
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--spacing-sm);
+    min-width: 104px;
+    min-height: 44px;
+    padding: 0 var(--spacing-base);
+    border: 1px solid var(--color-border);
+    border-radius: 22px;
+    background-color: var(--color-background);
+    color: var(--color-text-primary);
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    box-sizing: border-box;
+}
+
+.filter-trigger:hover {
+    border-color: var(--color-text-secondary);
+}
+
+.filter-trigger:focus {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+}
+
+.filter-trigger-icon {
+    width: 18px;
+    height: 18px;
+    stroke: currentColor;
+    fill: none;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    display: block;
+    flex: 0 0 auto;
+}
+
+.filter-trigger-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.filter-trigger-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 22px;
+    height: 22px;
+    padding: 0 6px;
+    border-radius: var(--radius-pill);
+    background-color: var(--color-accent);
+    color: var(--color-background);
+    font-size: 12px;
+    font-weight: 700;
+    flex: 0 0 auto;
+}
+
+.listings-body {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.listings-main {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+/* Below the desktop breakpoint the filter panel is a full-screen modal opened from the header
+   trigger. It owns its own scroll area, so the page behind it is never locked.
+   The shell's bottom navigation is painted with z-index 100, and nothing between the panel and
+   <body> creates a stacking context, so the modal has to be raised above that value: otherwise
+   the navigation paints over the panel's sticky Clear/Show results row and the primary actions
+   can be seen but not reached by pointer or keyboard. 109/110 keep the backdrop below the panel,
+   the panel above every app-shell layer, and both below the fixed #blazor-error-ui (1000). */
+.filter-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 109;
+    background-color: rgba(16, 16, 18, 0.45);
+}
+
+.filter-panel {
+    position: fixed;
+    inset: 0;
+    z-index: 110;
+    display: none;
+    flex-direction: column;
+    gap: var(--spacing-md);
+    box-sizing: border-box;
+    padding: var(--spacing-base);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    background-color: var(--color-background);
+}
+
+.filter-panel.is-open {
+    display: flex;
+}
+
+.filter-panel:focus {
+    outline: none;
+}
+
+.filter-panel-header {
+    position: sticky;
+    top: calc(var(--spacing-base) * -1);
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+    margin: calc(var(--spacing-base) * -1) calc(var(--spacing-base) * -1) 0;
+    padding: var(--spacing-base);
+    background-color: var(--color-background);
+    border-bottom: 1px solid var(--color-border);
+}
+
+.filter-panel-title {
+    flex: 1 1 0;
+    min-width: 0;
+    margin: 0;
+    font-size: 18px;
+    font-weight: 700;
+    color: var(--color-text-primary);
+    overflow-wrap: break-word;
+}
+
+.filter-panel-close {
+    width: 44px;
+    height: 44px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: none;
+    color: var(--color-text-primary);
+    cursor: pointer;
+    flex: 0 0 auto;
+    transition: background-color 0.2s;
+}
+
+.filter-panel-close:hover {
+    background-color: var(--color-background-soft);
+}
+
+.filter-panel-close:focus {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+}
+
+.filter-panel-close svg {
+    width: 22px;
+    height: 22px;
+    stroke: currentColor;
+    fill: none;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    display: block;
+}
+
+.filter-panel-actions {
+    position: sticky;
+    bottom: calc(var(--spacing-base) * -1);
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-base);
+    margin: auto calc(var(--spacing-base) * -1) calc(var(--spacing-base) * -1);
+    padding: var(--spacing-base);
+    padding-bottom: calc(var(--spacing-base) + env(safe-area-inset-bottom, 0px));
+    background-color: var(--color-background);
+    border-top: 1px solid var(--color-border);
+}
+
+.filter-panel-clear {
+    min-height: 44px;
+    padding: 0 var(--spacing-sm);
+    border: none;
+    background: none;
+    color: var(--color-text-secondary);
+    font-size: 14px;
+    font-weight: 600;
+    text-decoration: underline;
+    cursor: pointer;
+    flex: 0 0 auto;
+}
+
+.filter-panel-clear:hover {
+    color: var(--color-text-primary);
+}
+
+.filter-panel-clear:focus {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+}
+
+.filter-panel-clear:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+}
+
+.filter-panel-apply {
+    flex: 1 1 0;
+    min-height: 44px;
+    padding: 0 var(--spacing-base);
+    border: none;
+    border-radius: 22px;
+    background-color: var(--color-accent);
+    color: var(--color-background);
+    font-size: 15px;
+    font-weight: 700;
+    cursor: pointer;
+    min-width: 0;
+}
+
+.filter-panel-apply:hover {
+    background-color: var(--color-accent-hover);
+}
+
+.filter-panel-apply:focus {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+}
+
+.make-filter,
+.model-filter,
+.location-filter,
+.year-filter,
+.mileage-filter,
+.fuel-filter,
+.transmission-filter {
+    min-width: 0;
+    width: 100%;
+}
+
 .make-options-error {
     display: flex;
     align-items: center;
@@ -216,8 +458,6 @@
 }
 
 .year-filter {
-    min-width: 0;
-    width: 100%;
     display: flex;
     flex-direction: column;
     gap: 2px;
@@ -333,6 +573,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    box-sizing: border-box;
 }
 
 .make-filter-input,
@@ -409,14 +650,10 @@
 }
 
 .mileage-filter {
-    width: 100%;
     box-sizing: border-box;
     display: flex;
     flex-direction: column;
     gap: var(--spacing-xs);
-    padding: var(--spacing-sm) var(--spacing-base) 0;
-    background-color: var(--color-background);
-    border-bottom: 1px solid var(--color-border);
 }
 
 .mileage-filter-heading {
@@ -444,13 +681,14 @@
     border-radius: 20px;
     transition: border-color 0.2s, color 0.2s;
     color: var(--color-text-primary);
-    padding: 0 var(--spacing-base);
+    padding: 0 var(--spacing-sm);
     font-size: 14px;
     font-weight: 500;
     line-height: normal;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    box-sizing: border-box;
 }
 
 .mileage-filter-input:focus {
@@ -477,6 +715,7 @@
     font-size: 12px;
     font-weight: 600;
     color: var(--color-accent);
+    overflow-wrap: break-word;
 }
 
 .applied-filters {
@@ -486,7 +725,7 @@
     flex-direction: column;
     align-items: flex-start;
     gap: var(--spacing-xs);
-    padding: var(--spacing-sm) var(--spacing-base) 0;
+    padding: var(--spacing-base) var(--spacing-base) 0;
     background-color: var(--color-background);
     border-bottom: 1px solid var(--color-border);
 }
@@ -694,8 +933,7 @@
     }
 
     .page-header,
-    .listings-content,
-    .pagination-controls {
+    .listings-body {
         width: min(calc(100% - (var(--spacing-base) * 2)), 1240px);
         margin: 0 auto;
         box-sizing: border-box;
@@ -719,55 +957,31 @@
         flex-direction: row;
         flex-wrap: wrap;
         justify-content: flex-start;
+        align-items: flex-start;
         gap: var(--spacing-sm);
     }
 
-    .sort-filter,
-    .make-filter,
-    .model-filter,
-    .location-filter,
-    .fuel-filter,
-    .transmission-filter {
+    .sort-filter {
+        grid-column: auto;
         width: clamp(136px, 15vw, 180px);
     }
 
     .search-filter {
         grid-column: auto;
         width: clamp(216px, 26vw, 320px);
-        align-self: flex-start;
     }
 
-    .year-filter {
-        width: clamp(140px, 21vw, 220px);
-    }
-
-    .mileage-filter {
-        width: min(calc(100% - (var(--spacing-base) * 2)), 1240px);
-        margin: 0 auto;
-        flex-direction: row;
-        align-items: center;
-        justify-content: flex-end;
-        gap: var(--spacing-sm);
-        padding: var(--spacing-md) var(--spacing-base) 0;
-    }
-
-    .mileage-filter-fields {
-        width: auto;
-    }
-
-    .mileage-filter-input {
+    .filter-trigger {
+        grid-column: auto;
         flex: 0 0 auto;
-        width: clamp(120px, 16vw, 180px);
     }
 
     .applied-filters {
-        width: min(calc(100% - (var(--spacing-base) * 2)), 1240px);
-        margin: 0 auto;
         flex-direction: row;
         align-items: center;
         flex-wrap: wrap;
         gap: var(--spacing-sm);
-        padding: var(--spacing-md) var(--spacing-base) 0;
+        padding: var(--spacing-lg) var(--spacing-base) 0;
     }
 
     .applied-filters-label {
@@ -796,6 +1010,8 @@
     }
 }
 
+/* Desktop: the same panel element becomes the persistent left sidebar, the trigger and backdrop
+   are removed, and the modal action row is never rendered. */
 @media (min-width: 1024px) {
     .page-header {
         padding-top: var(--spacing-lg);
@@ -805,6 +1021,41 @@
     .result-count {
         font-size: 18px;
     }
+
+    .filter-trigger,
+    .filter-backdrop,
+    .filter-panel-close {
+        display: none;
+    }
+
+    .listings-body {
+        display: grid;
+        grid-template-columns: clamp(240px, 24vw, 320px) minmax(0, 1fr);
+        align-items: start;
+        gap: var(--spacing-lg);
+    }
+
+    .filter-panel {
+        position: static;
+        display: flex;
+        overflow: visible;
+        box-sizing: border-box;
+        padding: var(--spacing-base);
+        border: 1px solid var(--color-border);
+        border-radius: var(--radius-md);
+        background-color: var(--color-background);
+    }
+
+    .filter-panel-header {
+        position: static;
+        margin: 0;
+        padding: 0;
+        border-bottom: none;
+    }
+
+    .filter-panel-title {
+        font-size: 16px;
+    }
 }
 
 @media (min-width: 1200px) {
@@ -812,23 +1063,28 @@
         width: 240px;
     }
 
-    .sort-filter,
-    .make-filter,
-    .model-filter,
-    .location-filter,
-    .fuel-filter {
-        width: 140px;
-    }
-
-    .transmission-filter {
-        width: 180px;
-    }
-
-    .year-filter {
-        width: 170px;
+    .sort-filter {
+        width: 160px;
     }
 
     .listings-content {
         grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+}
+
+@media (min-width: 1280px) {
+    .page-header,
+    .listings-body {
+        width: min(calc(100% - (var(--spacing-base) * 2)), 1360px);
+    }
+
+    .listings-content {
+        padding-left: 0;
+        padding-right: 0;
+    }
+
+    .applied-filters {
+        padding-left: 0;
+        padding-right: 0;
     }
 }
