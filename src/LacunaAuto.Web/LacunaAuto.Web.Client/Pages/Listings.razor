@@ -42,16 +42,18 @@
                 <button type="submit" class="search-submit" disabled="@_isLoading">@Localizer["Search"]</button>
             </form>
             <div class="sort-filter">
-                <label class="visually-hidden" for="listings-sort-filter">@Localizer["SortByModelYear"]</label>
+                <label class="visually-hidden" for="listings-sort-filter">@Localizer["SortListings"]</label>
                 <select id="listings-sort-filter"
                         class="sort-filter-select"
-                        aria-label="@Localizer["SortByModelYear"]"
+                        aria-label="@Localizer["SortListings"]"
                         value="@_selectedSort"
                         @onchange="OnSortSelectionChanged"
                         disabled="@_isLoading">
                     <option value="">@Localizer["DefaultOrder"]</option>
                     <option value="@_sortYearDesc">@Localizer["ModelYearNewestFirst"]</option>
                     <option value="@_sortYearAsc">@Localizer["ModelYearOldestFirst"]</option>
+                    <option value="@_sortMileageAsc">@Localizer["MileageLowestFirst"]</option>
+                    <option value="@_sortMileageDesc">@Localizer["MileageHighestFirst"]</option>
                 </select>
             </div>
             <button type="button"
@@ -508,6 +510,8 @@
 
     private const string _sortYearDesc = "year-desc";
     private const string _sortYearAsc = "year-asc";
+    private const string _sortMileageAsc = "mileage-asc";
+    private const string _sortMileageDesc = "mileage-desc";
     private const int _defaultPage = 1;
     private const int _pageSize = 8;
     private const string _filterPanelSelector = "#listings-filter-panel";
@@ -1925,7 +1929,9 @@
         }
 
         var normalizedSort = _selectedSort.Trim();
-        return normalizedSort is _sortYearDesc or _sortYearAsc ? normalizedSort : null;
+        return normalizedSort is _sortYearDesc or _sortYearAsc or _sortMileageAsc or _sortMileageDesc
+            ? normalizedSort
+            : null;
     }
 
     private bool CanGoToPreviousPage()

@@ -46,6 +46,16 @@ const orderListings = (listings: ListingCard[], sort: string | null): ListingCar
     return ordered.sort((a, b) => a.year - b.year || a.id - b.id);
   }
 
+  // Mileage ordering belongs to the paged route only, and equal mileage keeps ID ascending in
+  // both directions.
+  if (sort === "mileage-asc") {
+    return ordered.sort((a, b) => a.mileage - b.mileage || a.id - b.id);
+  }
+
+  if (sort === "mileage-desc") {
+    return ordered.sort((a, b) => b.mileage - a.mileage || a.id - b.id);
+  }
+
   return ordered.sort((a, b) => a.id - b.id);
 };
 
@@ -581,8 +591,14 @@ test.describe("Listings screen", () => {
     await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
 
     expect(normalizeSpaces(await page.locator(".result-count").innerText())).toBe("8 results");
-    const sortFilter = page.getByRole("combobox", { name: "Sort by model year" });
-    await expect(sortFilter.locator("option")).toHaveText(["Default order", "Newest first", "Oldest first"]);
+    const sortFilter = page.getByRole("combobox", { name: "Sort listings" });
+    await expect(sortFilter.locator("option")).toHaveText([
+      "Default order",
+      "Newest first",
+      "Oldest first",
+      "Lowest mileage first",
+      "Highest mileage first",
+    ]);
     await expect(sortFilter).toHaveValue("");
     await expect(sortFilter.locator("option:checked")).toHaveText("Default order");
     await expect(page.locator("#listings-fuel-filter option")).toHaveText(["All fuels", "Petrol", "Diesel", "Electric", "Hybrid"]);
@@ -843,6 +859,173 @@ test.describe("Listings screen", () => {
     expect(requested.some((item) => item.make === null && item.sort === "year-desc" && item.page === 1)).toBe(true);
   });
 
+  // A catalog for the mileage-ordering cases: three listings tie on 15000 km and two on 3000 km,
+  // so both directions show the ID tie-breaker on the rendered cards.
+  const createMileageTieFixture = (): ListingCard[] => [
+    { id: 1, make: "Tesla", model: "Model 3", trimOrVariant: "Tie A", year: 2021, price: 40000, originalCurrencyCode: "USD", mileage: 15000, fuelType: "Electric", transmission: "Automatic", location: "Kyiv, Ukraine", imageUrl: null, isNew: false },
+    { id: 2, make: "Tesla", model: "Model Y", trimOrVariant: "Low A", year: 2022, price: 45000, originalCurrencyCode: "USD", mileage: 3000, fuelType: "Electric", transmission: "Automatic", location: "Kyiv, Ukraine", imageUrl: null, isNew: false },
+    { id: 3, make: "Tesla", model: "Model S", trimOrVariant: "Tie B", year: 2023, price: 50000, originalCurrencyCode: "USD", mileage: 15000, fuelType: "Electric", transmission: "Automatic", location: "Lviv, Ukraine", imageUrl: null, isNew: false },
+    { id: 4, make: "Tesla", model: "Model X", trimOrVariant: "Lowest", year: 2024, price: 55000, originalCurrencyCode: "USD", mileage: 2000, fuelType: "Electric", transmission: "Automatic", location: "Odesa, Ukraine", imageUrl: null, isNew: false },
+    { id: 5, make: "Tesla", model: "Roadster", trimOrVariant: "Tie C", year: 2025, price: 60000, originalCurrencyCode: "USD", mileage: 15000, fuelType: "Electric", transmission: "Manual", location: "Kyiv, Ukraine", imageUrl: null, isNew: false },
+    { id: 6, make: "BMW", model: "X5", trimOrVariant: "Mid", year: 2020, price: 62000, originalCurrencyCode: "USD", mileage: 9000, fuelType: "Petrol", transmission: "Automatic", location: "Kharkiv, Ukraine", imageUrl: null, isNew: false },
+    { id: 7, make: "BMW", model: "X3", trimOrVariant: "Low B", year: 2019, price: 38000, originalCurrencyCode: "USD", mileage: 3000, fuelType: "Diesel", transmission: "Manual", location: "Dnipro, Ukraine", imageUrl: null, isNew: false },
+    { id: 8, make: "Audi", model: "Q5", trimOrVariant: "Highest", year: 2018, price: 43000, originalCurrencyCode: "USD", mileage: 20000, fuelType: "Diesel", transmission: "Automatic", location: "Poltava, Ukraine", imageUrl: null, isNew: false },
+  ];
+
+  test("mileage sort orders both directions and breaks equal mileage by listing id", async ({ page }) => {
+    const allListings = createMileageTieFixture();
+    const requestedQueries: string[] = [];
+    await mockFilterableListingsRoutes(page, allListings, requestedQueries);
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await gotoApp(page, "/listings", ".listings-page");
+    await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
+
+    const sortFilter = page.getByRole("combobox", { name: "Sort listings" });
+    const modelHeadings = page.locator(".listing-card .model-heading");
+
+    // No sort requested means the default listing ID order.
+    await expect(modelHeadings).toHaveText([
+      "Model 3 Tie A", "Model Y Low A", "Model S Tie B", "Model X Lowest",
+      "Roadster Tie C", "X5 Mid", "X3 Low B", "Q5 Highest",
+    ]);
+    expect(lastQuery(requestedQueries).has("sort")).toBe(false);
+
+    await sortFilter.selectOption("mileage-asc");
+    await expect(sortFilter).toHaveValue("mileage-asc");
+    expect(lastQuery(requestedQueries).get("sort")).toBe("mileage-asc");
+    await expect(modelHeadings).toHaveText([
+      "Model X Lowest", "Model Y Low A", "X3 Low B", "X5 Mid",
+      "Model 3 Tie A", "Model S Tie B", "Roadster Tie C", "Q5 Highest",
+    ]);
+
+    await sortFilter.selectOption("mileage-desc");
+    await expect(sortFilter).toHaveValue("mileage-desc");
+    expect(lastQuery(requestedQueries).get("sort")).toBe("mileage-desc");
+    await expect(modelHeadings).toHaveText([
+      "Q5 Highest", "Model 3 Tie A", "Model S Tie B", "Roadster Tie C",
+      "X5 Mid", "Model Y Low A", "X3 Low B", "Model X Lowest",
+    ]);
+
+    // Returning to the default order restores ID ordering, and the mileage modes stay available.
+    await sortFilter.selectOption("");
+    await expect(sortFilter).toHaveValue("");
+    await expect(modelHeadings).toHaveText([
+      "Model 3 Tie A", "Model Y Low A", "Model S Tie B", "Model X Lowest",
+      "Roadster Tie C", "X5 Mid", "X3 Low B", "Q5 Highest",
+    ]);
+  });
+
+  // Ten applied-result listings span two pages, so a sort change has a real page 2 to leave.
+  const createMileagePagingFixture = (): ListingCard[] => {
+    const mileages = [30000, 1000, 25000, 7000, 20000, 10000, 15000, 5000, 12000, 18000];
+    const letters = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"];
+    const teslaListings = mileages.map((mileage, index): ListingCard => ({
+      id: index + 1,
+      make: "Tesla",
+      model: "Model 3",
+      trimOrVariant: `Long Range ${letters[index]}`,
+      year: 2018 + index,
+      price: 30000 + index * 1000,
+      originalCurrencyCode: "USD",
+      mileage,
+      fuelType: "Electric",
+      transmission: "Automatic",
+      location: "Kyiv, Ukraine",
+      imageUrl: null,
+      isNew: false,
+    }));
+
+    return [
+      ...teslaListings,
+      { id: 11, make: "BMW", model: "X5", trimOrVariant: "Long Range K", year: 2021, price: 60000, originalCurrencyCode: "USD", mileage: 4000, fuelType: "Petrol", transmission: "Automatic", location: "Kyiv, Ukraine", imageUrl: null, isNew: false },
+      { id: 12, make: "BMW", model: "X3", trimOrVariant: "Long Range L", year: 2022, price: 40000, originalCurrencyCode: "USD", mileage: 6000, fuelType: "Diesel", transmission: "Manual", location: "Kyiv, Ukraine", imageUrl: null, isNew: false },
+    ];
+  };
+
+  test("mileage sort keeps every applied filter and search and restarts the result set on page 1", async ({ page }) => {
+    const allListings = createMileagePagingFixture();
+    const requestedQueries: string[] = [];
+    await mockFilterableListingsRoutes(page, allListings, requestedQueries);
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await gotoApp(page, "/listings", ".listings-page");
+    await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
+
+    const sortFilter = page.getByRole("combobox", { name: "Sort listings" });
+    const modelHeadings = page.locator(".listing-card .model-heading");
+    const pageIndicator = page.locator(".pagination-indicator");
+
+    await selectComboboxOption(page, page.locator("#listings-make-filter"), "Tesla");
+    await page.locator("#listings-search-input").fill("long");
+    await page.getByRole("button", { name: "Search", exact: true }).click();
+    await page.locator("#listings-mileage-from").fill("5000");
+    await page.locator("#listings-mileage-from").press("Enter");
+
+    await expect(page.locator(".result-count")).toHaveText("9 results");
+    await expectChipTexts(page, ["Search: long", "Make: Tesla", "Mileage from (km): 5000"]);
+    await expect(pageIndicator).toHaveText("Page 1 of 2");
+
+    await page.getByRole("button", { name: "Next" }).click();
+    await expect(pageIndicator).toHaveText("Page 2 of 2");
+    expect(lastQuery(requestedQueries).get("page")).toBe("2");
+
+    await sortFilter.selectOption("mileage-desc");
+    await expect(sortFilter).toHaveValue("mileage-desc");
+    await expect(pageIndicator).toHaveText("Page 1 of 2");
+    expect(Object.fromEntries(lastQuery(requestedQueries))).toMatchObject({
+      make: "Tesla", q: "long", mileageFrom: "5000", sort: "mileage-desc", page: "1",
+    });
+    await expect(page.locator(".result-count")).toHaveText("9 results");
+    await expectChipTexts(page, ["Search: long", "Make: Tesla", "Mileage from (km): 5000"]);
+    await expect(modelHeadings).toHaveText([
+      "Model 3 Long Range A", "Model 3 Long Range C", "Model 3 Long Range E", "Model 3 Long Range J",
+      "Model 3 Long Range G", "Model 3 Long Range I", "Model 3 Long Range F", "Model 3 Long Range D",
+    ]);
+
+    await page.getByRole("button", { name: "Next" }).click();
+    await expect(modelHeadings).toHaveText(["Model 3 Long Range H"]);
+
+    await sortFilter.selectOption("mileage-asc");
+    await expect(sortFilter).toHaveValue("mileage-asc");
+    await expect(pageIndicator).toHaveText("Page 1 of 2");
+    expect(Object.fromEntries(lastQuery(requestedQueries))).toMatchObject({
+      make: "Tesla", q: "long", mileageFrom: "5000", sort: "mileage-asc", page: "1",
+    });
+    await expect(modelHeadings).toHaveText([
+      "Model 3 Long Range H", "Model 3 Long Range D", "Model 3 Long Range F", "Model 3 Long Range I",
+      "Model 3 Long Range G", "Model 3 Long Range J", "Model 3 Long Range E", "Model 3 Long Range C",
+    ]);
+  });
+
+  test("390px mileage sort keeps the selector inside the viewport and reorders the cards", async ({ page }) => {
+    const allListings = createMileageTieFixture();
+    const requestedQueries: string[] = [];
+    await mockFilterableListingsRoutes(page, allListings, requestedQueries);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await gotoApp(page, "/listings", ".listings-page");
+    await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
+
+    const sortFilter = page.getByRole("combobox", { name: "Sort listings" });
+    const bounds = await sortFilter.boundingBox();
+    expect(bounds, "sort selector is laid out at 390px").not.toBeNull();
+    expect(bounds!.x).toBeGreaterThanOrEqual(0);
+    expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(390);
+
+    await sortFilter.selectOption("mileage-asc");
+    await expect(sortFilter.locator("option:checked")).toHaveText("Lowest mileage first");
+    await expect(page.locator(".listing-card .model-heading").first()).toHaveText("Model X Lowest");
+    expect(await page.evaluate(() => Math.max(0, document.documentElement.scrollWidth - window.innerWidth)),
+      "mileage sort horizontal overflow at 390px").toBe(0);
+
+    await sortFilter.selectOption("mileage-desc");
+    await expect(sortFilter.locator("option:checked")).toHaveText("Highest mileage first");
+    await expect(page.locator(".listing-card .model-heading").first()).toHaveText("Q5 Highest");
+    expect(await page.evaluate(() => Math.max(0, document.documentElement.scrollWidth - window.innerWidth)),
+      "mileage sort horizontal overflow at 390px").toBe(0);
+  });
+
   test("390px paging preserves controls and resets page on sort and make changes", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
 
@@ -885,7 +1068,7 @@ test.describe("Listings screen", () => {
     await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
 
     const makeFilter = page.locator("#listings-make-filter");
-    const sortFilter = page.getByRole("combobox", { name: "Sort by model year" });
+    const sortFilter = page.getByRole("combobox", { name: "Sort listings" });
     const pageIndicator = page.locator(".pagination-indicator");
     const nextButton = page.getByRole("button", { name: "Next" });
     const previousButton = page.getByRole("button", { name: "Previous" });

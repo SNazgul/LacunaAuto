@@ -214,8 +214,8 @@
   <data name="Sort" xml:space="preserve">
     <value>Сортування</value>
   </data>
-  <data name="SortByModelYear" xml:space="preserve">
-    <value>Сортування за роком моделі</value>
+  <data name="SortListings" xml:space="preserve">
+    <value>Сортування оголошень</value>
   </data>
   <data name="DefaultOrder" xml:space="preserve">
     <value>Порядок за замовчуванням</value>
@@ -225,6 +225,12 @@
   </data>
   <data name="ModelYearOldestFirst" xml:space="preserve">
     <value>Старіші спочатку</value>
+  </data>
+  <data name="MileageLowestFirst" xml:space="preserve">
+    <value>Менший пробіг спочатку</value>
+  </data>
+  <data name="MileageHighestFirst" xml:space="preserve">
+    <value>Більший пробіг спочатку</value>
   </data>
   <data name="Previous" xml:space="preserve">
     <value>Попередня</value>
