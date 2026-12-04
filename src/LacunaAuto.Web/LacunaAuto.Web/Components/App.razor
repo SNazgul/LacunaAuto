@@ -54,6 +54,288 @@
             option.scrollIntoView({ block: "nearest", inline: "nearest" });
         };
 
+        // The Listings filter panel is one element in the Blazor render tree. The app owns the
+        // open/closed state and the inert page header/results column; these helpers complete the
+        // modal contract: everything else behind the open mobile dialog becomes inert so neither
+        // keyboard nor pointer input can reach the app background, Tab and Shift+Tab stay inside
+        // the dialog, focus is returned to the trigger when the dialog closes or when the viewport
+        // narrows, and the app is told when the viewport crosses the desktop breakpoint so a modal
+        // never persists as the sidebar. The page itself is never scroll-locked: the dialog owns
+        // its own scroll area.
+        (function ()
+        {
+            const focusableSelector = [
+                "a[href]",
+                "button:not([disabled])",
+                "input:not([disabled])",
+                "select:not([disabled])",
+                "textarea:not([disabled])",
+                "[tabindex]:not([tabindex='-1'])"
+            ].join(", ");
+
+            let panelSelector = null;
+            let triggerSelector = null;
+            let wideMediaQuery = null;
+            let dotNetRef = null;
+            let installed = false;
+            let inertBackground = [];
+            let panelFocusOwner = null;
+
+            const queryPanel = function ()
+            {
+                return panelSelector === null ? null : document.querySelector(panelSelector);
+            };
+
+            const queryTrigger = function ()
+            {
+                return triggerSelector === null ? null : document.querySelector(triggerSelector);
+            };
+
+            const isRendered = function (element)
+            {
+                return element instanceof HTMLElement && element.getClientRects().length > 0;
+            };
+
+            const focusableInsidePanel = function (panel)
+            {
+                return Array.from(panel.querySelectorAll(focusableSelector))
+                    .filter((element) => !element.closest("[inert]") && element.getClientRects().length > 0);
+            };
+
+            // Inert means "outside the panel, therefore unreachable": every sibling of every
+            // ancestor between the panel and <body> is made inert, which covers the app shell and
+            // the bottom navigation instead of only the Listings header and results. Elements the
+            // dialog itself needs (the click-to-close backdrop) opt out explicitly.
+            const setBackgroundInert = function (enabled)
+            {
+                if (!enabled)
+                {
+                    for (const element of inertBackground)
+                    {
+                        element.removeAttribute("inert");
+                        element.removeAttribute("data-lacuna-filter-bg-inert");
+                    }
+
+                    inertBackground = [];
+                    return;
+                }
+
+                const panel = queryPanel();
+                if (!(panel instanceof HTMLElement))
+                {
+                    return;
+                }
+
+                for (let node = panel; node !== document.body && node.parentElement !== null; node = node.parentElement)
+                {
+                    for (const sibling of Array.from(node.parentElement.children))
+                    {
+                        if (sibling === node ||
+                            sibling.hasAttribute("inert") ||
+                            sibling.hasAttribute("data-lacuna-filter-interactive"))
+                        {
+                            continue;
+                        }
+
+                        sibling.setAttribute("inert", "");
+                        sibling.setAttribute("data-lacuna-filter-bg-inert", "");
+                        inertBackground.push(sibling);
+                    }
+                }
+            };
+
+            const keepTabInsideOpenPanel = function (event)
+            {
+                if (event.key !== "Tab")
+                {
+                    return;
+                }
+
+                const panel = queryPanel();
+                if (!(panel instanceof HTMLElement) || !panel.classList.contains("is-open"))
+                {
+                    return;
+                }
+
+                const items = focusableInsidePanel(panel);
+                if (items.length === 0)
+                {
+                    event.preventDefault();
+                    panel.focus({ preventScroll: true });
+                    return;
+                }
+
+                const first = items[0];
+                const last = items[items.length - 1];
+                const active = document.activeElement;
+
+                // Focus on the dialog container itself (where the panel lands when it opens) has
+                // no natural Tab neighbour, so both directions are pulled into the dialog instead of
+                // leaving through the element that precedes the panel in document order.
+                if (!panel.contains(active) || !items.includes(active))
+                {
+                    event.preventDefault();
+                    (event.shiftKey ? last : first).focus();
+                    return;
+                }
+
+                if (event.shiftKey && active === first)
+                {
+                    event.preventDefault();
+                    last.focus();
+                    return;
+                }
+
+                if (!event.shiftKey && active === last)
+                {
+                    event.preventDefault();
+                    first.focus();
+                }
+            };
+
+            const trackPanelFocus = function (event)
+            {
+                const panel = queryPanel();
+                panelFocusOwner = panel instanceof HTMLElement && panel.contains(event.target) ? event.target : null;
+            };
+
+            // Crossing the breakpoint can hide the element that currently owns focus (the sidebar
+            // disappears when narrowing) before any Blazor render happens, so the repair runs both
+            // immediately and again after the layout change has been applied.
+            const repairFocusAfterLayoutChange = function ()
+            {
+                const panel = queryPanel();
+                if (!(panel instanceof HTMLElement))
+                {
+                    return;
+                }
+
+                if (panel.contains(document.activeElement))
+                {
+                    if (panelFocusOwner === null || panel.contains(panelFocusOwner))
+                    {
+                        panelFocusOwner = document.activeElement;
+                    }
+
+                    return;
+                }
+
+                if (panelFocusOwner === null)
+                {
+                    return;
+                }
+
+                if (isRendered(panel))
+                {
+                    if (panelFocusOwner.isConnected && isRendered(panelFocusOwner))
+                    {
+                        panelFocusOwner.focus({ preventScroll: true });
+                    }
+                    else
+                    {
+                        panel.focus({ preventScroll: true });
+                    }
+
+                    return;
+                }
+
+                const trigger = queryTrigger();
+                if (isRendered(trigger))
+                {
+                    trigger.focus({ preventScroll: true });
+                }
+
+                panelFocusOwner = null;
+            };
+
+            const onLayoutBreakpointChange = function ()
+            {
+                const panel = queryPanel();
+                if (!(panel instanceof HTMLElement))
+                {
+                    return;
+                }
+
+                // At desktop widths the panel is the persistent sidebar and never a modal, so the
+                // inert background has to go before the app closes the modal state.
+                if (window.matchMedia(wideMediaQuery).matches)
+                {
+                    setBackgroundInert(false);
+                }
+
+                repairFocusAfterLayoutChange();
+
+                if (dotNetRef !== null)
+                {
+                    Promise.resolve(dotNetRef.invokeMethodAsync("OnListingsFilterPanelLayoutChanged"))
+                        .catch(() => { })
+                        .then(() => new Promise((resolve) => requestAnimationFrame(resolve)))
+                        .then(repairFocusAfterLayoutChange)
+                        .catch(() => { });
+                }
+            };
+
+            window.lacunaListings.setupListingsFilterPanel = function (ref, panel, trigger, mediaQuery)
+            {
+                panelSelector = panel;
+                triggerSelector = trigger;
+                wideMediaQuery = mediaQuery;
+                dotNetRef = ref;
+
+                if (installed)
+                {
+                    return;
+                }
+
+                installed = true;
+                document.addEventListener("keydown", keepTabInsideOpenPanel, true);
+                document.addEventListener("focusin", trackPanelFocus, true);
+
+                const query = window.matchMedia(mediaQuery);
+                if (typeof query.addEventListener === "function")
+                {
+                    query.addEventListener("change", onLayoutBreakpointChange);
+                }
+                else if (typeof query.addListener === "function")
+                {
+                    query.addListener(onLayoutBreakpointChange);
+                }
+            };
+
+            window.lacunaListings.openListingsFilterPanel = function (panel)
+            {
+                const element = document.querySelector(panel);
+                if (!(element instanceof HTMLElement))
+                {
+                    return;
+                }
+
+                element.scrollTop = 0;
+                panelFocusOwner = element;
+                setBackgroundInert(true);
+                element.focus({ preventScroll: true });
+            };
+
+            window.lacunaListings.closeListingsFilterPanel = function (panel, trigger)
+            {
+                const element = document.querySelector(panel);
+
+                if (element instanceof HTMLElement && element.contains(document.activeElement))
+                {
+                    document.activeElement.blur();
+                }
+
+                setBackgroundInert(false);
+                panelFocusOwner = null;
+
+                const triggerElement = document.querySelector(trigger);
+                if (isRendered(triggerElement))
+                {
+                    triggerElement.focus({ preventScroll: true });
+                }
+            };
+        })();
+
         if ('serviceWorker' in navigator)
         {
             window.addEventListener('load', function ()

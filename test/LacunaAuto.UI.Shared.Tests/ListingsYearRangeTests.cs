@@ -42,6 +42,17 @@ public sealed class ListingsYearRangeTests : IDisposable
         _context = new BunitContext();
         _context.Services.AddSingleton<IStringLocalizer<SharedResources>>(new PassThroughLocalizer());
         _context.Services.AddSingleton(new ListingsClient(CreateHttpClient()));
+
+        // The listings page hands its responsive filter panel to JavaScript during its first render.
+        // These tests verify the applied/draft year-range state, not the panel script, so only this
+        // one first-render call is stubbed, and only when the component passes the panel element and
+        // trigger selectors it documents. Any other JS call stays unhandled and still fails the test.
+        _context.JSInterop.SetupVoid(
+            "lacunaListings.setupListingsFilterPanel",
+            invocation => invocation.Arguments.Count == 4
+                && invocation.Arguments[0] is not null
+                && invocation.Arguments[1] as string == "#listings-filter-panel"
+                && invocation.Arguments[2] as string == ".filter-trigger");
     }
 
     public void Dispose()
@@ -94,6 +105,31 @@ public sealed class ListingsYearRangeTests : IDisposable
         await cut.WaitForStateAsync(() => _pageQueries.Count >= requestCountBefore + 1);
 
         Assert.Contains("yearTo=2024", LastPageQuery());
+    }
+
+    // The mileage group is a separate filter: a rejected mileage draft stays inside its own group,
+    // while a valid year bound still applies on blur in exactly one request and without the rejected
+    // mileage bound.
+    [Fact]
+    public async Task YearRange_ShouldApplyValidBoundWhileMileageDraftIsRejected()
+    {
+        var cut = await RenderListingsAsync();
+
+        await cut.Find("#listings-mileage-from").TriggerEventAsync("oninput", new ChangeEventArgs { Value = "12.5" });
+        await cut.Find("#listings-mileage-from").TriggerEventAsync("onblur", new FocusEventArgs());
+        await WaitUntilIdleAsync(cut);
+        Assert.Contains("id=\"listings-mileage-error\"", cut.Markup);
+        var requestCountBeforeYear = _pageQueries.Count;
+
+        await ApplyYearBoundAsync(cut, "listings-year-from", "2022");
+
+        Assert.Equal(requestCountBeforeYear + 1, _pageQueries.Count);
+        var lastQuery = LastPageQuery();
+        Assert.Contains("yearFrom=2022", lastQuery);
+        Assert.DoesNotContain("mileageFrom=", lastQuery);
+        Assert.Contains("id=\"listings-mileage-error\"", cut.Markup);
+        Assert.Equal("12.5", GetAttributeValue(cut, "#listings-mileage-from", "value"));
+        Assert.False(HasYearRangeError(cut));
     }
 
     [Theory]

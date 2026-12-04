@@ -11,6 +11,7 @@ Continue milestone 2 browsing from the verified published-listing keyword search
 - [x] Verify combined filtering before count and paging, validation responses, localization, browser behavior, and 390/1440 px layouts.
 - [x] Verify removable applied-filter chips and the localized clear-filters action on `/listings` in the browser at 390 and 1440 px.
 - [x] Integrate explicit keyword search through the published-only API query, Web proxy, browser client, and `/listings` UI; verify literal matching, filter composition, localization, and responsive layout.
+- [x] Present the existing Listings filters through one full-screen mobile panel and persistent desktop sidebar; verify focus, localization, applied/draft state, and 390/768/1440 px layouts.
 
 Keep the next change as a small end-to-end slice. Authentication, listing management, photo upload/storage, chat, and Hybrid work remain separate.
 
@@ -19,6 +20,12 @@ Keep the next change as a small end-to-end slice. Authentication, listing manage
 Choose the next agreed browsing behavior from the product roadmap. Keep prices in each listing's original currency until real conversion is explicitly implemented.
 
 ## Recently Completed
+
+- Task 21 responsive Listings filters verified on 2026-12-04 on `codex/21-responsive-listings-filters-run`.
+  - Moved the existing Make, Model, Location, year, mileage, Fuel, and Transmission controls into one filter element: a full-screen modal panel below 1024 px and a persistent left sidebar from 1024 px. The mobile trigger shows the applied-filter count; the panel has localized close, clear, and show-results controls. The same applied/draft state and existing query parameters serve both layouts.
+  - Opening and closing manage focus, Tab containment, Escape, backdrop clicks, and inert background content. Crossing the breakpoint keeps filter selections and focus usable. Independent year and mileage blur/Enter commits retain their prior query behavior; Show results validates both pending ranges before applying and closing. Search, sorting, pagination, chips, loading, errors, and clear-all behavior remain covered.
+  - A clean Release Web publish passed. UI.Shared tests passed **122/122**, API tests **116/116**, and the full Listings Playwright spec **51/51**, including a live Web-to-API seeded filter case. Browser screenshots with ten populated chips were inspected at 390, 768, and 1440 px; the panel actions were reachable and no horizontal overflow appeared. `git diff --check` passed.
+  - Full-solution restore, build, and test still stop at the existing `NETSDK1147` missing `maui-android` workload in the Hybrid and Frontend projects. No API, product-scope, or roadmap change was made.
 
 - Published-listing keyword search verified on 2026-12-02 on `codex/listing-keyword-search-cli`.
   - Optional `q` matches the entire trimmed query as a case-insensitive literal substring in make, model, trim/variant, or location. Blank means no search; `%`, `_`, and `\` remain literal. Search combines with existing filters before count, sort, and pagination and never exposes unpublished listings. The Web proxy and browser client forward `q` only for the paged route.
