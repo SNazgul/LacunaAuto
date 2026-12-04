@@ -186,6 +186,61 @@ public sealed class ListingsProxyEndpointTests
         Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
     }
 
+    // Both mileage directions travel through the paged route next to the existing filters.
+    [Theory]
+    [InlineData("mileage-asc")]
+    [InlineData("mileage-desc")]
+    public async Task PageRoute_ShouldForwardMileageSortTogetherWithTheOtherPageFilters(string sort)
+    {
+        await using var fixture = await StartProxyAsync(_ => JsonResponse("""{"items":[],"page":2,"pageSize":8,"totalCount":0,"totalPages":0}"""));
+
+        using var response = await fixture.Client.GetAsync(
+            $"/api/listings/page?make=Tesla&mileageFrom=5000&sort={sort}&page=2&pageSize=8",
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(
+            $"/api/listings/page?make=Tesla&sort={sort}&page=2&pageSize=8&mileageFrom=5000",
+            Assert.Single(fixture.Upstream.RequestTargets));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("%20%20")]
+    [InlineData("price-asc")]
+    [InlineData("newest")]
+    public async Task PageRoute_ShouldNotForwardBlankOrUnsupportedSort(string sort)
+    {
+        await using var fixture = await StartProxyAsync(_ => JsonResponse("""{"items":[],"page":1,"pageSize":8,"totalCount":0,"totalPages":0}"""));
+
+        using var response = await fixture.Client.GetAsync(
+            $"/api/listings/page?page=1&pageSize=8&sort={sort}",
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("/api/listings/page?page=1&pageSize=8", Assert.Single(fixture.Upstream.RequestTargets));
+    }
+
+    // The unpaged Home route keeps its own year-only sort contract: a mileage mode is not a Home
+    // sort value and is not forwarded there.
+    [Theory]
+    [InlineData("mileage-asc")]
+    [InlineData("mileage-desc")]
+    public async Task HomeRoute_ShouldNotForwardMileageSortBecauseOnlyThePageRouteSortsByMileage(string sort)
+    {
+        await using var fixture = await StartProxyAsync(_ => JsonResponse("""[]"""));
+
+        using var mileageResponse = await fixture.Client.GetAsync(
+            $"/api/listings?sort={sort}", TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.OK, mileageResponse.StatusCode);
+        Assert.Equal("/api/listings", Assert.Single(fixture.Upstream.RequestTargets));
+
+        using var yearResponse = await fixture.Client.GetAsync(
+            "/api/listings?make=Tesla&sort=year-desc", TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.OK, yearResponse.StatusCode);
+        Assert.Equal("/api/listings?make=Tesla&sort=year-desc", fixture.Upstream.RequestTargets[1]);
+    }
+
     private static HttpResponseMessage JsonResponse(string json)
     {
         return new HttpResponseMessage(HttpStatusCode.OK)

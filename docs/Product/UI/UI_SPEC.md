@@ -393,7 +393,8 @@ Preferred behavior:
 ### 6.5 Current Implemented Listings Contract
 
 The implemented Listings page combines searchable Make, Model, and Location, inclusive
-model-year and mileage ranges, Fuel type, Transmission, model-year sorting, and server-side pagination. The
+model-year and mileage ranges, Fuel type, Transmission, model-year and mileage sorting, and
+server-side pagination. The
 complete parameter, validation, proxy, and screen behavior is specified in
 [ListingsPage.md](../Screens/ListingsPage.md).
 
@@ -405,7 +406,7 @@ never blocks the other group's valid bound. In the mobile panel the `Show result
 both groups in one listings request and closes the panel only when every draft in both groups
 validates; with a rejected draft it applies nothing and keeps the panel open. Fuel and transmission
 selectors have an unset option. All selected filters narrow published listings before the
-total count and pagination, and the year sort uses ID ascending to break ties.
+total count and pagination, and every sort direction uses ID ascending to break ties.
 
 Applied filters appear as removable chips above results. Removing one preserves the other
 filters and sort, while clearing all filters preserves sort. The page shows localized loading,
@@ -417,7 +418,8 @@ sidebar, and the result count occupies its own header row with the controls belo
 browser suite covers the page at 390, 768, and 1440 pixels in English, Ukrainian, and Russian
 without horizontal overflow.
 
-Price range, body type, and mileage-based sorting remain future work.
+Price range, body type, and sorting by price or body type remain future work. Mileage sorting
+exists only on the paged Listings route, not on Home or Details.
 
 ---
 
@@ -458,7 +460,7 @@ Product scope currently identifies likely filters:
 Filters should be introduced gradually according to backend support.
 
 On Listings, Make, Model, Location, Year range, Mileage range, Fuel type, and Transmission are
-implemented, alongside model-year sort and pagination. See 6.5 and
+implemented, alongside model-year and mileage sorting and pagination. See 6.5 and
 [ListingsPage.md](../Screens/ListingsPage.md) for the current contract.
 
 ### 7.3 Filter Controls

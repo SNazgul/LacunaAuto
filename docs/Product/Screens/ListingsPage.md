@@ -4,7 +4,7 @@ This page lets visitors narrow and page through published vehicle listings. The 
 
 ## Screen behavior
 
-- The header shows the localized filtered result count, loading label, or error label. The sort selector supports default ID order, newest model year, and oldest model year, with ID ascending as the tie-breaker.
+- The header shows the localized filtered result count, loading label, or error label. The sort selector is labeled with the localized `Sort listings` name and supports default ID order, newest model year, oldest model year, lowest mileage, and highest mileage, with ID ascending as the tie-breaker in every direction.
 - The filter controls exist once and are presented by one element that follows the viewport. Below the 1024px desktop breakpoint they live in a full-screen panel opened from the localized `Filters` header trigger, whose accessible name reports the applied-filter count and whose badge shows it. The panel is a modal dialog: a localized title, a `Close filters` button, a `filter-backdrop` that closes it on click, and a pinned action row with `Clear filters` and `Show results`. The dialog paints above the app shell, including the bottom navigation, keeps its own scroll area instead of scrolling the page, and keeps its action row inside the viewport with the safe-area inset. Opening moves focus into the dialog, Tab and Shift+Tab stay inside it, everything outside it becomes inert to both pointer and keyboard input, and closing — by the close button, the backdrop, Escape, or `Show results` — returns focus to the trigger. At desktop widths the same element is the persistent left sidebar: no trigger, backdrop, close button, or panel action row, the header keeps its own `Clear filters` reset, and every control is directly reachable. Crossing the breakpoint converts the dialog into the sidebar and back without duplicating or losing a control, without an extra listings request, and without stranding focus.
 - Make, model, and location are searchable comboboxes. Typing narrows suggestions without requesting listings. Selecting a make loads its models and clears any selected model. Make/model and location options describe the published catalog independently of the current filters. The location selector uses the full location text after trimming surrounding whitespace, with a localized All option to clear it; location names themselves are not translated. Loading, no locations, and option-request failure have localized states, and retry reloads only location options.
 - The keyword search field accepts free text for make, model, trim/variant, or location. Typing changes only its draft and never requests listings; the Search button or Enter explicitly applies the trimmed query. Submitting a blank draft removes an applied query. Applying or clearing a query restarts on page 1 and preserves other filters and sort.
@@ -28,10 +28,10 @@ This page lets visitors narrow and page through published vehicle listings. The 
 | `yearFrom`, `yearTo` | Optional inclusive integer model years from 1886 through 9999. |
 | `mileageFrom`, `mileageTo` | Optional inclusive whole kilometers from 0 through 2147483647. |
 | `fuelType`, `transmission` | Optional case-insensitive enum names; absent or blank means unset. |
-| `sort` | `year-desc` or `year-asc`; absent, blank, or unsupported uses ID ascending. |
+| `sort` | `year-desc`, `year-asc`, `mileage-asc`, or `mileage-desc`; absent, blank, or unsupported uses ID ascending. |
 | `page`, `pageSize` | One-based page defaults to 1; size defaults to 8 and cannot exceed 24. |
 
-All predicates are applied before count and paging. Sorting follows filtering and uses ID ascending to break equal-year ties. A page beyond the last page returns 200 with empty items and the filtered totals.
+All predicates are applied before count and paging. Sorting follows filtering and precedes paging, and uses ID ascending to break equal-year or equal-mileage ties. A page beyond the last page returns 200 with empty items and the filtered totals.
 
 Malformed or inverted year bounds, unsupported fuel/transmission values, and model without make return `400 application/problem+json` with a `traceId` and the title `Invalid listings filters.` Malformed, negative, overflowing, or inverted mileage bounds return the same status and content type with the title `Invalid mileage range parameters.` Malformed pagination retains its separate problem title. The Web proxy forwards each nonblank parameter, including invalid values, and passes the API's 400 ProblemDetails through unchanged. API outages retain the existing 502 response.
 
@@ -39,4 +39,4 @@ Home (`GET /api/listings`) and details (`GET /api/listings/{id}`) do not use the
 
 ## Remaining scope
 
-Price and body type are not implemented on this screen. Mileage-based sorting and filtering on Home or Details are also not implemented.
+Price and body type are not implemented on this screen. Mileage-based sorting exists only on this paged route; sorting by price or body type, and mileage filtering or sorting on Home or Details, are not implemented.

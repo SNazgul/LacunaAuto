@@ -153,6 +153,82 @@ public sealed class ListingsClientTests
         Assert.Equal(8, Assert.Single(page.Items).Id);
     }
 
+    // The two mileage directions belong to the paged route, and the client sends them exactly as
+    // the API and the Web proxy name them.
+    [Theory]
+    [InlineData("mileage-asc")]
+    [InlineData("mileage-desc")]
+    public async Task GetListingsPage_ShouldAppendMileageSortQueryForBothDirections(string sort)
+    {
+        using var http = CreateHttpClient(request =>
+        {
+            Assert.Equal("/api/listings/page", request.RequestUri!.AbsolutePath);
+            Assert.Equal($"?make=Auto%25_%20Group&sort={sort}&page=2&pageSize=8", request.RequestUri.Query);
+            return JsonResponse($$"""
+                {
+                  "items": [{{_cardJson}}],
+                  "page": 2,
+                  "pageSize": 8,
+                  "totalCount": 9,
+                  "totalPages": 2
+                }
+                """);
+        });
+        var service = new ListingsClient(http);
+
+        var page = await service.GetListingsPageAsync("Auto%_ Group", null, sort, null, null, null, null, 2, 8, null, null,
+            TestContext.Current.CancellationToken);
+        Assert.Equal(2, page.Page);
+        Assert.Equal(8, Assert.Single(page.Items).Id);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("newest")]
+    [InlineData("price-asc")]
+    public async Task GetListingsPage_ShouldOmitSortQueryWhenValueIsBlankOrUnsupported(string sort)
+    {
+        using var http = CreateHttpClient(request =>
+        {
+            Assert.Equal("/api/listings/page", request.RequestUri!.AbsolutePath);
+            Assert.Equal("?make=Tesla&page=1&pageSize=8", request.RequestUri.Query);
+            return JsonResponse($$"""
+                {
+                  "items": [{{_cardJson}}],
+                  "page": 1,
+                  "pageSize": 8,
+                  "totalCount": 1,
+                  "totalPages": 1
+                }
+                """);
+        });
+        var service = new ListingsClient(http);
+
+        var page = await service.GetListingsPageAsync("Tesla", null, sort, null, null, null, null, 1, 8, null, null,
+            TestContext.Current.CancellationToken);
+        Assert.Equal(8, Assert.Single(page.Items).Id);
+    }
+
+    // Mileage ordering exists only on the paged route, so the Home request keeps its year-only
+    // sort and never carries a mileage mode.
+    [Theory]
+    [InlineData("mileage-asc")]
+    [InlineData("mileage-desc")]
+    public async Task GetListings_ShouldOmitMileageSortBecauseTheHomeRouteHasNoMileageOrdering(string sort)
+    {
+        using var http = CreateHttpClient(request =>
+        {
+            Assert.Equal("/api/listings", request.RequestUri!.AbsolutePath);
+            Assert.Equal(string.Empty, request.RequestUri.Query);
+            return JsonResponse($"[{_cardJson}]");
+        });
+        var service = new ListingsClient(http);
+
+        var listing = Assert.Single(await service.GetListingsAsync(make: null, sort, TestContext.Current.CancellationToken));
+        Assert.Equal(8, listing.Id);
+    }
+
     [Fact]
     public async Task GetListingsPage_ShouldOmitBlankModelQuery()
     {

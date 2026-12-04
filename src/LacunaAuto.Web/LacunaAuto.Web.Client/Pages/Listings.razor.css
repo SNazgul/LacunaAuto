@@ -961,9 +961,12 @@
         gap: var(--spacing-sm);
     }
 
+    /* The header sort selector has to show the longest localized mileage option
+       ('Lowest mileage first' / 'Меньший пробег сначала') without an ellipsis, so the width
+       keeps a 196px floor and grows with the row up to the same 240px used on desktop. */
     .sort-filter {
         grid-column: auto;
-        width: clamp(136px, 15vw, 180px);
+        width: clamp(196px, 32vw, 240px);
     }
 
     .search-filter {
@@ -1063,8 +1066,10 @@
         width: 240px;
     }
 
+    /* 240px keeps the widest mileage option readable at desktop widths; the header row has
+       several hundred spare pixels here, so the wider control cannot push the others. */
     .sort-filter {
-        width: 160px;
+        width: 240px;
     }
 
     .listings-content {

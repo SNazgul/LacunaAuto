@@ -13,6 +13,8 @@ public static class PublicListingsEndpoints
 {
     private const string _sortYearDesc = "year-desc";
     private const string _sortYearAsc = "year-asc";
+    private const string _sortMileageAsc = "mileage-asc";
+    private const string _sortMileageDesc = "mileage-desc";
     private const string _mileageRangeProblemTitle = "Invalid mileage range parameters.";
     private const int _defaultPage = 1;
     private const int _defaultPageSize = 8;
@@ -52,7 +54,7 @@ public static class PublicListingsEndpoints
             .AllowAnonymous()
             .WithName("GetListingsPage")
             .WithSummary("Gets one published listings page for public browsing.")
-            .WithDescription("Returns paged published listings. Applies optional make, model, inclusive year and mileage bounds, fuel type, transmission, exact case-insensitive location filters, and an optional free-text keyword that must appear as a case-insensitive literal substring in make, model, trim/variant, or location, before counting and paging.")
+            .WithDescription("Returns paged published listings. Applies optional make, model, inclusive year and mileage bounds, fuel type, transmission, exact case-insensitive location filters, and an optional free-text keyword that must appear as a case-insensitive literal substring in make, model, trim/variant, or location, before counting and paging. Optional `sort` supports `year-desc`, `year-asc`, `mileage-asc`, and `mileage-desc`; every direction uses listing ID ascending as the tie-breaker and runs after filtering and before paging.")
             .Produces<PublicListingsPageDto>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status500InternalServerError);
@@ -259,7 +261,7 @@ public static class PublicListingsEndpoints
                 "Query parameter 'mileageFrom' must be less than or equal to 'mileageTo'.");
         }
 
-        var normalizedSort = NormalizeSort(sort);
+        var normalizedSort = NormalizePagedSort(sort);
         var normalizedLocation = NormalizeOptionalText(location);
         var normalizedKeyword = NormalizeOptionalText(q);
 
@@ -473,6 +475,8 @@ public static class PublicListingsEndpoints
 
     private static IOrderedQueryable<VehicleListing> ApplySort(IQueryable<VehicleListing> listings, string? sort)
     {
+        // Every direction ends with ID ascending so listings that tie on the sorted field keep a
+        // stable order across pages and providers.
         return sort switch
         {
             _sortYearDesc => listings
@@ -481,8 +485,29 @@ public static class PublicListingsEndpoints
             _sortYearAsc => listings
                 .OrderBy(listing => listing.Year)
                 .ThenBy(listing => listing.Id),
+            _sortMileageAsc => listings
+                .OrderBy(listing => listing.Mileage)
+                .ThenBy(listing => listing.Id),
+            _sortMileageDesc => listings
+                .OrderByDescending(listing => listing.Mileage)
+                .ThenBy(listing => listing.Id),
             _ => listings.OrderBy(listing => listing.Id)
         };
+    }
+
+    // Only the paged route offers mileage ordering. An unsupported value keeps the default ID
+    // order instead of failing the request.
+    private static string? NormalizePagedSort(string? sort)
+    {
+        if (string.IsNullOrWhiteSpace(sort))
+        {
+            return null;
+        }
+
+        var normalizedSort = sort.Trim();
+        return normalizedSort is _sortYearDesc or _sortYearAsc or _sortMileageAsc or _sortMileageDesc
+            ? normalizedSort
+            : null;
     }
 
     private static string? NormalizeSort(string? sort)

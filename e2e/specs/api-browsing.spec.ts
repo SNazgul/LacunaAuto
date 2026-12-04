@@ -702,3 +702,85 @@ test("Web forwards the live API contract and keeps missing details as JSON 404",
   expect(missing.headers()["content-type"]).toContain("application/problem+json");
   expect((await missing.json()).status).toBe(404);
 });
+
+// Mileage ordering travels Web proxy -> API only on the paged route, and the seeded catalog is
+// read live so the ordering and the paging slices come from the same database.
+test("Web forwards mileage sorting only on the paged listings route", async ({ request }) => {
+  const isOrderedByMileage = (
+    cards: Array<{ mileage: number; id: number }>,
+    direction: "asc" | "desc"
+  ): boolean => cards.every((card, index) => {
+    if (index === 0) {
+      return true;
+    }
+
+    const previous = cards[index - 1];
+    if (direction === "desc") {
+      return previous.mileage > card.mileage || (previous.mileage === card.mileage && previous.id < card.id);
+    }
+
+    return previous.mileage < card.mileage || (previous.mileage === card.mileage && previous.id < card.id);
+  });
+
+  const response = await request.get(absoluteUrl("/api/listings"));
+  expect(response.status()).toBe(200);
+  const cards = await response.json();
+  expect(cards.length).toBe(8);
+  const defaultOrderedIds = cards.map((card: { id: number }) => card.id);
+
+  const expectedIds = (
+    source: Array<{ mileage: number; id: number }>,
+    direction: "asc" | "desc"
+  ): number[] => [...source]
+    .sort((left, right) => direction === "asc"
+      ? left.mileage - right.mileage || left.id - right.id
+      : right.mileage - left.mileage || left.id - right.id)
+    .map((card: { id: number }) => card.id);
+
+  for (const direction of ["asc", "desc"] as const) {
+    const sort = `mileage-${direction}`;
+    const expectedPagedIds = expectedIds(cards, direction);
+
+    const firstPage = await request.get(absoluteUrl(`/api/listings/page?sort=${sort}&page=1&pageSize=3`));
+    expect(firstPage.status()).toBe(200);
+    const firstPagePayload = await firstPage.json();
+    expect(firstPagePayload.totalCount).toBe(cards.length);
+    expect(firstPagePayload.totalPages).toBe(3);
+    expect(firstPagePayload.items.map((card: { id: number }) => card.id)).toEqual(expectedPagedIds.slice(0, 3));
+    expect(isOrderedByMileage(firstPagePayload.items, direction)).toBe(true);
+
+    const lastPage = await request.get(absoluteUrl(`/api/listings/page?sort=${sort}&page=3&pageSize=3`));
+    expect(lastPage.status()).toBe(200);
+    const lastPagePayload = await lastPage.json();
+    expect(lastPagePayload.totalCount).toBe(cards.length);
+    expect(lastPagePayload.items.map((card: { id: number }) => card.id)).toEqual(expectedPagedIds.slice(6, 9));
+
+    // The combined filters narrow the catalog before the mileage ordering and the offset run.
+    const filters = new URLSearchParams({
+      make: "Tesla", yearFrom: "1886", yearTo: "9999",
+      mileageFrom: "0", mileageTo: "2147483647", sort, page: "1", pageSize: "8",
+    });
+    const expectedFiltered = cards.filter((card: { make: string }) => card.make.toLowerCase() === "tesla");
+    const filteredResponse = await request.get(absoluteUrl(`/api/listings/page?${filters}`));
+    expect(filteredResponse.status()).toBe(200);
+    const filteredPayload = await filteredResponse.json();
+    expect(filteredPayload.totalCount).toBe(expectedFiltered.length);
+    expect(filteredPayload.items.map((card: { id: number }) => card.id))
+      .toEqual(expectedIds(expectedFiltered, direction));
+    expect(isOrderedByMileage(filteredPayload.items, direction)).toBe(true);
+
+    // A supported year direction still works on the same route next to the mileage modes.
+    const yearStillSorted = await request.get(absoluteUrl("/api/listings/page?sort=year-desc&page=1&pageSize=8"));
+    expect(yearStillSorted.status()).toBe(200);
+    expect((await yearStillSorted.json()).totalCount).toBe(cards.length);
+
+    const unsupported = await request.get(absoluteUrl(`/api/listings/page?sort=price-${direction}&page=1&pageSize=8`));
+    expect(unsupported.status()).toBe(200);
+    expect((await unsupported.json()).items.map((card: { id: number }) => card.id)).toEqual(defaultOrderedIds);
+  }
+
+  // Home keeps its unpaged contract: a mileage mode is not a Home sort value and falls back to ID order.
+  const homeMileageSort = await request.get(absoluteUrl("/api/listings?sort=mileage-desc"));
+  expect(homeMileageSort.status()).toBe(200);
+  expect((await homeMileageSort.json()).map((card: { id: number }) => card.id)).toEqual(defaultOrderedIds);
+});

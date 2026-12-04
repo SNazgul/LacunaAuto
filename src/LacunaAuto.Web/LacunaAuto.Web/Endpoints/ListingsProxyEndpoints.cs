@@ -7,6 +7,8 @@ public static class ListingsProxyEndpoints
 {
     private const string _sortYearDesc = "year-desc";
     private const string _sortYearAsc = "year-asc";
+    private const string _sortMileageAsc = "mileage-asc";
+    private const string _sortMileageDesc = "mileage-desc";
 
     public static IEndpointRouteBuilder MapListingsProxyEndpoints(this IEndpointRouteBuilder endpoints)
     {
@@ -122,7 +124,7 @@ public static class ListingsProxyEndpoints
         AppendRawQueryValue(queryValues, "yearFrom", yearFrom);
         AppendRawQueryValue(queryValues, "yearTo", yearTo);
 
-        var normalizedSort = NormalizeSort(sort);
+        var normalizedSort = NormalizePagedSort(sort);
         if (normalizedSort is not null)
         {
             queryValues.Add($"sort={Uri.EscapeDataString(normalizedSort)}");
@@ -170,6 +172,21 @@ public static class ListingsProxyEndpoints
 
         var normalizedSort = sort.Trim();
         return normalizedSort is _sortYearDesc or _sortYearAsc ? normalizedSort : null;
+    }
+
+    // Only the paged route offers mileage ordering, so the unpaged Home route keeps its own
+    // year-only normalization and an unsupported value is simply not forwarded.
+    private static string? NormalizePagedSort(string? sort)
+    {
+        if (string.IsNullOrWhiteSpace(sort))
+        {
+            return null;
+        }
+
+        var normalizedSort = sort.Trim();
+        return normalizedSort is _sortYearDesc or _sortYearAsc or _sortMileageAsc or _sortMileageDesc
+            ? normalizedSort
+            : null;
     }
 
     private sealed class ProxiedContentResult(byte[] payload, int statusCode, string contentType) : IResult

@@ -214,8 +214,8 @@
   <data name="Sort" xml:space="preserve">
     <value>Sort</value>
   </data>
-  <data name="SortByModelYear" xml:space="preserve">
-    <value>Sort by model year</value>
+  <data name="SortListings" xml:space="preserve">
+    <value>Sort listings</value>
   </data>
   <data name="DefaultOrder" xml:space="preserve">
     <value>Default order</value>
@@ -225,6 +225,12 @@
   </data>
   <data name="ModelYearOldestFirst" xml:space="preserve">
     <value>Oldest first</value>
+  </data>
+  <data name="MileageLowestFirst" xml:space="preserve">
+    <value>Lowest mileage first</value>
+  </data>
+  <data name="MileageHighestFirst" xml:space="preserve">
+    <value>Highest mileage first</value>
   </data>
   <data name="Previous" xml:space="preserve">
     <value>Previous</value>

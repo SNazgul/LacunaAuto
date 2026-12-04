@@ -269,11 +269,15 @@ public sealed class PublicListingsEndpointTests
         Assert.Equal([4, 2, 3, 1], listings.Select(listing => listing.Id));
     }
 
+    // The unpaged Home contract keeps its year-only sort: the mileage modes are page-route values
+    // there and fall back to ID ordering like any other unsupported value.
     [Theory]
     [InlineData("")]
     [InlineData("?sort=")]
     [InlineData("?sort=%20%20")]
     [InlineData("?sort=newest")]
+    [InlineData("?sort=mileage-asc")]
+    [InlineData("?sort=mileage-desc")]
     public async Task GetListings_ShouldTreatMissingBlankOrUnsupportedSortAsIdOrder(string querySuffix)
     {
         var cancellationToken = TestContext.Current.CancellationToken;
@@ -1064,6 +1068,177 @@ public sealed class PublicListingsEndpointTests
         Assert.NotNull(beyondLastPage);
         Assert.Empty(beyondLastPage.Items);
         Assert.Equal(2, beyondLastPage.TotalCount);
+    }
+
+    // Mileage sorting belongs to the paged route only. Both directions break equal-mileage ties
+    // with listing ID ascending, and an unpublished listing never enters the ordering even when
+    // its mileage would place it in the middle of the sequence.
+    [Fact]
+    public async Task GetListingsPage_ShouldSortPublishedListingsByMileageAscendingWithIdTieBreaker()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+
+        await using var factory = new ListingsApiFactory();
+        await factory.SeedAsync(MileageSortFixture(), cancellationToken);
+
+        using var client = factory.CreateClient();
+        using var response = await client.GetAsync("/api/listings/page?sort=mileage-asc&page=1&pageSize=24", cancellationToken);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var page = await response.Content.ReadFromJsonAsync<PublicListingsPageResponse>(cancellationToken);
+
+        Assert.NotNull(page);
+        Assert.Equal(7, page.TotalCount);
+        Assert.Equal(1, page.Page);
+        Assert.Equal(7, page.Items.Count);
+        Assert.Equal([4, 2, 6, 1, 3, 5, 8], page.Items.Select(listing => listing.Id));
+        Assert.Equal([2000, 3000, 9000, 15000, 15000, 15000, 20000], page.Items.Select(listing => listing.Mileage));
+    }
+
+    [Fact]
+    public async Task GetListingsPage_ShouldSortPublishedListingsByMileageDescendingWithIdTieBreaker()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+
+        await using var factory = new ListingsApiFactory();
+        await factory.SeedAsync(MileageSortFixture(), cancellationToken);
+
+        using var client = factory.CreateClient();
+        using var response = await client.GetAsync("/api/listings/page?sort=mileage-desc&page=1&pageSize=24", cancellationToken);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var page = await response.Content.ReadFromJsonAsync<PublicListingsPageResponse>(cancellationToken);
+
+        Assert.NotNull(page);
+        Assert.Equal(7, page.TotalCount);
+        // The mileage direction flips; the equal-mileage tie stays ID ascending.
+        Assert.Equal([8, 1, 3, 5, 6, 2, 4], page.Items.Select(listing => listing.Id));
+        Assert.Equal([20000, 15000, 15000, 15000, 9000, 3000, 2000], page.Items.Select(listing => listing.Mileage));
+    }
+
+    [Fact]
+    public async Task GetListingsPage_ShouldOrderByMileageBeforePagingAcrossEveryPage()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+
+        await using var factory = new ListingsApiFactory();
+        await factory.SeedAsync(MileageSortFixture(), cancellationToken);
+
+        using var client = factory.CreateClient();
+        var ascendingIds = new List<int>();
+        var descendingIds = new List<int>();
+
+        for (var pageNumber = 1; pageNumber <= 3; pageNumber++)
+        {
+            using var ascendingResponse = await client.GetAsync(
+                $"/api/listings/page?sort=mileage-asc&page={pageNumber}&pageSize=3", cancellationToken);
+            Assert.Equal(HttpStatusCode.OK, ascendingResponse.StatusCode);
+            var ascendingPage = await ascendingResponse.Content.ReadFromJsonAsync<PublicListingsPageResponse>(cancellationToken);
+
+            Assert.NotNull(ascendingPage);
+            Assert.Equal(pageNumber, ascendingPage.Page);
+            Assert.Equal(3, ascendingPage.PageSize);
+            Assert.Equal(7, ascendingPage.TotalCount);
+            Assert.Equal(3, ascendingPage.TotalPages);
+            ascendingIds.AddRange(ascendingPage.Items.Select(listing => listing.Id));
+
+            using var descendingResponse = await client.GetAsync(
+                $"/api/listings/page?sort=mileage-desc&page={pageNumber}&pageSize=3", cancellationToken);
+            var descendingPage = await descendingResponse.Content.ReadFromJsonAsync<PublicListingsPageResponse>(cancellationToken);
+
+            Assert.NotNull(descendingPage);
+            Assert.Equal(7, descendingPage.TotalCount);
+            descendingIds.AddRange(descendingPage.Items.Select(listing => listing.Id));
+        }
+
+        Assert.Equal([4, 2, 6, 1, 3, 5, 8], ascendingIds);
+        Assert.Equal([8, 1, 3, 5, 6, 2, 4], descendingIds);
+    }
+
+    [Theory]
+    [InlineData("?")]
+    [InlineData("?sort=")]
+    [InlineData("?sort=%20%20")]
+    [InlineData("?sort=newest")]
+    [InlineData("?sort=price-desc")]
+    public async Task GetListingsPage_ShouldTreatMissingBlankOrUnsupportedSortAsIdOrder(string querySuffix)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+
+        await using var factory = new ListingsApiFactory();
+        await factory.SeedAsync(MileageSortFixture(), cancellationToken);
+
+        using var client = factory.CreateClient();
+        using var response = await client.GetAsync(
+            $"/api/listings/page{querySuffix}&page=1&pageSize=24", cancellationToken);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var page = await response.Content.ReadFromJsonAsync<PublicListingsPageResponse>(cancellationToken);
+
+        Assert.NotNull(page);
+        Assert.Equal([1, 2, 3, 4, 5, 6, 8], page.Items.Select(listing => listing.Id));
+    }
+
+    // Every predicate narrows the published catalog before the mileage ordering runs, and the
+    // filtered totals drive pagination.
+    [Theory]
+    [InlineData("mileage-asc", new[] { 2, 1, 3 })]
+    [InlineData("mileage-desc", new[] { 1, 3, 2 })]
+    public async Task GetListingsPage_ShouldApplyMileageSortAfterEveryCombinedFilterAndKeyword(string sort, int[] expectedIds)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+
+        await using var factory = new ListingsApiFactory();
+        await factory.SeedAsync(
+        [
+            CreateListing(1, true, "Tesla", "Model 3", "Long Range", year: 2022, mileage: 12000, fuelType: FuelType.Electric, transmissionType: TransmissionType.Automatic, location: "Kyiv, Ukraine"),
+            CreateListing(2, true, "TESLA", "MODEL 3", "long range", year: 2021, mileage: 7000, fuelType: FuelType.Electric, transmissionType: TransmissionType.Automatic, location: "KYIV, UKRAINE"),
+            CreateListing(3, true, "Tesla", "Model 3", "Long Range", year: 2023, mileage: 12000, fuelType: FuelType.Electric, transmissionType: TransmissionType.Automatic, location: "Kyiv, Ukraine"),
+            CreateListing(4, true, "Tesla", "Model 3", "Long Range", year: 2022, mileage: 9000, fuelType: FuelType.Petrol, transmissionType: TransmissionType.Automatic, location: "Kyiv, Ukraine"),
+            CreateListing(5, true, "Tesla", "Model 3", "Long Range", year: 2022, mileage: 7000, fuelType: FuelType.Electric, transmissionType: TransmissionType.Manual, location: "Kyiv, Ukraine"),
+            CreateListing(6, true, "Tesla", "Model 3", "Long Range", year: 2019, mileage: 7000, fuelType: FuelType.Electric, transmissionType: TransmissionType.Automatic, location: "Kyiv, Ukraine"),
+            CreateListing(7, true, "Tesla", "Model Y", "Long Range", year: 2022, mileage: 7000, fuelType: FuelType.Electric, transmissionType: TransmissionType.Automatic, location: "Kyiv, Ukraine"),
+            CreateListing(8, true, "Tesla", "Model 3", "City", year: 2022, mileage: 7000, fuelType: FuelType.Electric, transmissionType: TransmissionType.Automatic, location: "Kyiv, Ukraine"),
+            CreateListing(9, true, "Tesla", "Model 3", "Long Range", year: 2022, mileage: 7000, fuelType: FuelType.Electric, transmissionType: TransmissionType.Automatic, location: "Lviv, Ukraine"),
+            CreateListing(10, true, "Tesla", "Model 3", "Long Range", year: 2022, mileage: 30000, fuelType: FuelType.Electric, transmissionType: TransmissionType.Automatic, location: "Kyiv, Ukraine"),
+            CreateListing(11, true, "Tesla", "Model 3", "Long Range", year: 2022, mileage: 1000, fuelType: FuelType.Electric, transmissionType: TransmissionType.Automatic, location: "Kyiv, Ukraine"),
+            CreateListing(12, false, "Tesla", "Model 3", "Long Range", year: 2022, mileage: 8000, fuelType: FuelType.Electric, transmissionType: TransmissionType.Automatic, location: "Kyiv, Ukraine")
+        ],
+            cancellationToken);
+
+        using var client = factory.CreateClient();
+        const string filters = "make=TESLA&model=MODEL%203&yearFrom=2020&yearTo=2023" +
+            "&mileageFrom=2000&mileageTo=15000&fuelType=eLeCtRiC&transmission=aUtOmAtIc" +
+            "&location=kyiv%2C%20ukraine&q=long%20range";
+
+        using var singlePageResponse = await client.GetAsync(
+            $"/api/listings/page?{filters}&sort={sort}&page=1&pageSize=8", cancellationToken);
+        Assert.Equal(HttpStatusCode.OK, singlePageResponse.StatusCode);
+        var singlePage = await singlePageResponse.Content.ReadFromJsonAsync<PublicListingsPageResponse>(cancellationToken);
+
+        Assert.NotNull(singlePage);
+        Assert.Equal(3, singlePage.TotalCount);
+        Assert.Equal(1, singlePage.TotalPages);
+        Assert.Equal(expectedIds, singlePage.Items.Select(listing => listing.Id));
+
+        // Paging walks the same ordered sequence, so the sort is applied before the offset.
+        using var firstPageResponse = await client.GetAsync(
+            $"/api/listings/page?{filters}&sort={sort}&page=1&pageSize=2", cancellationToken);
+        var firstPage = await firstPageResponse.Content.ReadFromJsonAsync<PublicListingsPageResponse>(cancellationToken);
+
+        Assert.NotNull(firstPage);
+        Assert.Equal(3, firstPage.TotalCount);
+        Assert.Equal(2, firstPage.TotalPages);
+        Assert.Equal(expectedIds.Take(2), firstPage.Items.Select(listing => listing.Id));
+
+        using var secondPageResponse = await client.GetAsync(
+            $"/api/listings/page?{filters}&sort={sort}&page=2&pageSize=2", cancellationToken);
+        var secondPage = await secondPageResponse.Content.ReadFromJsonAsync<PublicListingsPageResponse>(cancellationToken);
+
+        Assert.NotNull(secondPage);
+        Assert.Equal(3, secondPage.TotalCount);
+        Assert.Equal(2, secondPage.TotalPages);
+        Assert.Equal(expectedIds.Skip(2), secondPage.Items.Select(listing => listing.Id));
     }
 
     [Fact]
@@ -1930,6 +2105,23 @@ public sealed class PublicListingsEndpointTests
 
         Assert.Equal(8, listings.Count);
         Assert.Equal([1, 2, 3, 4, 5, 6, 7, 8], listings.Select(listing => listing.Id));
+    }
+
+    // One published catalog shared by the mileage-ordering cases: three listings tie on 15000 km,
+    // and the unpublished 3000 km listing must never appear in the ordering.
+    private static List<VehicleListing> MileageSortFixture()
+    {
+        return
+        [
+            CreateListing(id: 1, isPublished: true, make: "Tesla", model: "Model 3", year: 2021, mileage: 15000),
+            CreateListing(id: 2, isPublished: true, make: "Honda", model: "Civic", year: 2024, mileage: 3000),
+            CreateListing(id: 3, isPublished: true, make: "Mazda", model: "3", year: 2019, mileage: 15000),
+            CreateListing(id: 4, isPublished: true, make: "Kia", model: "Rio", year: 2022, mileage: 2000),
+            CreateListing(id: 5, isPublished: true, make: "BMW", model: "X5", year: 2023, mileage: 15000),
+            CreateListing(id: 6, isPublished: true, make: "Toyota", model: "Corolla", year: 2020, mileage: 9000),
+            CreateListing(id: 7, isPublished: false, make: "Ford", model: "Mustang", year: 2025, mileage: 3000),
+            CreateListing(id: 8, isPublished: true, make: "Audi", model: "Q5", year: 2018, mileage: 20000)
+        ];
     }
 
     private static VehicleListing CreateListing(

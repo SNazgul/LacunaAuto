@@ -39,6 +39,8 @@ type MobileStrings = {
   defaultOption: string;
   newestOption: string;
   oldestOption: string;
+  lowestMileageOption: string;
+  highestMileageOption: string;
   yearGroup: string;
   yearFrom: string;
   yearTo: string;
@@ -51,10 +53,12 @@ const UK_MOBILE: MobileStrings = {
   trigger: "Фільтри",
   apply: "Показати результати",
   make: "Марка",
-  sort: "Сортування за роком моделі",
+  sort: "Сортування оголошень",
   defaultOption: "Порядок за замовчуванням",
   newestOption: "Новіші спочатку",
   oldestOption: "Старіші спочатку",
+  lowestMileageOption: "Менший пробіг спочатку",
+  highestMileageOption: "Більший пробіг спочатку",
   yearGroup: "Рік випуску",
   yearFrom: "Від року",
   yearTo: "До року",
@@ -67,10 +71,12 @@ const RU_MOBILE: MobileStrings = {
   trigger: "Фильтры",
   apply: "Показать результаты",
   make: "Марка",
-  sort: "Сортировка по году модели",
+  sort: "Сортировка объявлений",
   defaultOption: "Порядок по умолчанию",
   newestOption: "Новые сначала",
   oldestOption: "Старые сначала",
+  lowestMileageOption: "Меньший пробег сначала",
+  highestMileageOption: "Больший пробег сначала",
   yearGroup: "Год выпуска",
   yearFrom: "С года",
   yearTo: "По год",
@@ -104,7 +110,7 @@ const closeFilterPanel = async (page: Page, strings: MobileStrings): Promise<voi
     .not.toHaveAttribute("inert");
 };
 
-async function assertYearSortDirectionsAndViewport(page: Page, strings: MobileStrings) {
+async function assertSortDirectionsAndViewport(page: Page, strings: MobileStrings) {
   const viewport = page.viewportSize();
   expect(viewport).not.toBeNull();
 
@@ -121,11 +127,15 @@ async function assertYearSortDirectionsAndViewport(page: Page, strings: MobileSt
     strings.defaultOption,
     strings.newestOption,
     strings.oldestOption,
+    strings.lowestMileageOption,
+    strings.highestMileageOption,
   ]);
 
   for (const direction of [
     { value: "year-desc", option: strings.newestOption },
     { value: "year-asc", option: strings.oldestOption },
+    { value: "mileage-asc", option: strings.lowestMileageOption },
+    { value: "mileage-desc", option: strings.highestMileageOption },
   ]) {
     // The header is inert while the modal is open, so the sort change is made with the panel closed.
     await sortFilter.selectOption(direction.value);
@@ -244,7 +254,14 @@ test.describe("Localization and persisted preferences", () => {
 
     await page.goto(absoluteUrl("/listings"));
     await page.waitForSelector(".listings-page", { timeout: 30_000 });
-    await expect(page.getByRole("combobox", { name: "Сортування за роком моделі" })).toBeVisible();
+    await expect(page.getByRole("combobox", { name: "Сортування оголошень" })).toBeVisible();
+    await expect(page.locator("#listings-sort-filter option")).toHaveText([
+      "Порядок за замовчуванням",
+      "Новіші спочатку",
+      "Старіші спочатку",
+      "Менший пробіг спочатку",
+      "Більший пробіг спочатку",
+    ]);
     expect(normalizeSpaces(await page.locator("#listings-sort-filter option:checked").innerText())).toBe("Порядок за замовчуванням");
     expect(normalizeSpaces(await page.locator(".result-count").innerText())).toBe("8 результатів");
     await expect(page.locator("#listings-fuel-filter option")).toHaveText(["Усе паливо", "Бензин", "Дизель", "Електро", "Гібрид"]);
@@ -270,20 +287,20 @@ test.describe("Localization and persisted preferences", () => {
     expect(normalizeSpaces(await page.locator(".not-found-page h1").innerText())).toBe("Не найдено");
   });
 
-  test("uk 390px sort selector shows distinct year directions and keeps controls in viewport", async ({ page }) => {
+  test("uk 390px sort selector shows distinct year and mileage directions and keeps controls in viewport", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await gotoApp(page, "/listings", ".listings-page");
     await seedPreferences(page, UKRAINE_PREFS, ".listings-page");
 
-    await assertYearSortDirectionsAndViewport(page, UK_MOBILE);
+    await assertSortDirectionsAndViewport(page, UK_MOBILE);
   });
 
-  test("ru 390px sort selector shows distinct year directions and keeps controls in viewport", async ({ page }) => {
+  test("ru 390px sort selector shows distinct year and mileage directions and keeps controls in viewport", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await gotoApp(page, "/listings", ".listings-page");
     await seedPreferences(page, RUSSIA_PREFS, ".listings-page");
 
-    await assertYearSortDirectionsAndViewport(page, RU_MOBILE);
+    await assertSortDirectionsAndViewport(page, RU_MOBILE);
   });
 
   test("uk 390px year range labels and inline errors are localized", async ({ page }) => {
