@@ -22,6 +22,8 @@ public sealed class PublicListingCardDto
 
     public string? Transmission { get; init; }
 
+    public string? BodyType { get; init; }
+
     public string? Location { get; init; }
 
     public string? ImageUrl { get; init; }

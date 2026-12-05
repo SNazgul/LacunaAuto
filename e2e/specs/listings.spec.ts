@@ -19,6 +19,9 @@ type ListingCard = {
   mileage: number;
   fuelType: string | null;
   transmission: string | null;
+  // Optional because the older fixtures predate the body type column; the mock treats a missing
+  // value exactly like the API treats a NULL body_type row.
+  bodyType?: string | null;
   location: string | null;
   imageUrl: string | null;
   isNew: boolean;
@@ -120,6 +123,16 @@ const selectByKeyword = (listings: ListingCard[], keyword: string | null): Listi
   return listings.filter((listing) =>
     [listing.make, listing.model, listing.trimOrVariant ?? "", listing.location ?? ""]
       .some((value) => value.toLowerCase().includes(expected)));
+};
+
+// The API matches the stored body type exactly and a listing without one never matches a body
+// filter, which is how a pre-migration row behaves.
+const selectByBody = (listings: ListingCard[], bodyType: string | null): ListingCard[] => {
+  if (bodyType === null) {
+    return listings;
+  }
+
+  return listings.filter(listing => (listing.bodyType ?? "") === bodyType);
 };
 
 const createPagedResponse = (listings: ListingCard[], page: number, pageSize: number) => {
@@ -292,6 +305,7 @@ const mockFilterableListingsRoutes = async (
     const keyword = normalizeFilter(url.searchParams.get("q"));
     const fuel = normalizeFilter(url.searchParams.get("fuelType"));
     const transmission = normalizeFilter(url.searchParams.get("transmission"));
+    const bodyType = normalizeFilter(url.searchParams.get("bodyType"));
     const yearFrom = parseIntParam(url, "yearFrom");
     const yearTo = parseIntParam(url, "yearTo");
     const mileageFrom = parseMileageParam(url.searchParams.get("mileageFrom"));
@@ -316,6 +330,10 @@ const mockFilterableListingsRoutes = async (
 
     if (transmission !== null) {
       filtered = filtered.filter(listing => listing.transmission === transmission);
+    }
+
+    if (bodyType !== null) {
+      filtered = selectByBody(filtered, bodyType);
     }
 
     filtered = filtered.filter(listing =>
@@ -415,11 +433,12 @@ const expectChipTexts = async (page: Page, expected: string[], message = "applie
 };
 
 // 40 listings in which every filter excludes a different slice of the catalog: make/model,
-// location, both year bounds, both mileage bounds, fuel, and transmission all stay independent,
-// so applying the whole set still leaves two result pages and removing one bound visibly
-// widens the result set. The chip tests rely on these counts: all nine applied filters match 9
-// listings, dropping mileage-to matches 13, dropping fuel as well matches 17, and clearing every
-// filter matches all 40.
+// location, both year bounds, both mileage bounds, fuel, transmission, and body type all stay
+// independent, so applying the whole set still leaves two result pages and removing one bound
+// visibly widens the result set. The chip tests rely on these counts: all nine filters that
+// `applyEveryFilter` applies match 9 listings, dropping mileage-to matches 13, dropping fuel as
+// well matches 17, and clearing every filter matches all 40. Body type cycles over three choices
+// so a body selection is a real slice, but `applyEveryFilter` leaves it unset to keep those counts.
 const createChipFixture = (): ListingCard[] =>
   Array.from({ length: 40 }, (_, index): ListingCard => {
     const id = index + 1;
@@ -434,11 +453,52 @@ const createChipFixture = (): ListingCard[] =>
       mileage: ((id * 3) % 25 + 1) * 1000,
       fuelType: id % 7 === 0 ? "Petrol" : "Electric",
       transmission: id % 5 === 0 ? "Manual" : "Automatic",
+      bodyType: id % 3 === 0 ? "SUV" : id % 3 === 1 ? "Sedan" : "Hatchback",
       location: id % 11 === 0 ? "Lviv, Ukraine" : "Kyiv, Ukraine",
       imageUrl: null,
       isNew: false,
     };
   });
+
+// 12 listings for the body-type cases. Every row carries the same make/model shape except where a
+// test needs a distinguishing value, so the body type is what changes the result set: four SUVs,
+// three Sedans, and one each of Wagon, Coupe, Pickup, and Hatchback, plus one row that has no body
+// type at all - the shape a pre-migration row keeps after the column is added.
+const createBodyTypeFixture = (): ListingCard[] => [
+  { id: 1, make: "Tesla", model: "Model 3", trimOrVariant: "Standard Range", year: 2021, price: 30000, originalCurrencyCode: "USD", mileage: 10000, fuelType: "Electric", transmission: "Automatic", bodyType: "SUV", location: "Kyiv, Ukraine", imageUrl: null, isNew: false },
+  { id: 2, make: "Tesla", model: "Model 3", trimOrVariant: "Long Range", year: 2022, price: 33000, originalCurrencyCode: "USD", mileage: 11000, fuelType: "Electric", transmission: "Automatic", bodyType: "SUV", location: "Kyiv, Ukraine", imageUrl: null, isNew: false },
+  { id: 3, make: "Tesla", model: "Model 3", trimOrVariant: "Performance", year: 2023, price: 38000, originalCurrencyCode: "USD", mileage: 12000, fuelType: "Electric", transmission: "Automatic", bodyType: "SUV", location: "Kyiv, Ukraine", imageUrl: null, isNew: false },
+  { id: 4, make: "Tesla", model: "Model Y", trimOrVariant: "All-Wheel Drive", year: 2024, price: 41000, originalCurrencyCode: "USD", mileage: 13000, fuelType: "Electric", transmission: "Automatic", bodyType: "SUV", location: "Kyiv, Ukraine", imageUrl: null, isNew: false },
+  { id: 5, make: "Tesla", model: "Model 3", trimOrVariant: "City", year: 2021, price: 18000, originalCurrencyCode: "USD", mileage: 14000, fuelType: "Petrol", transmission: "Automatic", bodyType: "Sedan", location: "Kyiv, Ukraine", imageUrl: null, isNew: false },
+  { id: 6, make: "Tesla", model: "Model 3", trimOrVariant: "Comfort", year: 2022, price: 20000, originalCurrencyCode: "USD", mileage: 15000, fuelType: "Electric", transmission: "Automatic", bodyType: "Sedan", location: "Kyiv, Ukraine", imageUrl: null, isNew: false },
+  { id: 7, make: "Tesla", model: "Model 3", trimOrVariant: "Style", year: 2023, price: 23000, originalCurrencyCode: "USD", mileage: 16000, fuelType: "Electric", transmission: "Automatic", bodyType: "Sedan", location: "Lviv, Ukraine", imageUrl: null, isNew: false },
+  { id: 8, make: "Tesla", model: "Model 3", trimOrVariant: "Executive", year: 2024, price: 26000, originalCurrencyCode: "USD", mileage: 17000, fuelType: "Electric", transmission: "Manual", bodyType: "Wagon", location: "Kyiv, Ukraine", imageUrl: null, isNew: false },
+  { id: 9, make: "BMW", model: "X5", trimOrVariant: "M Sport", year: 2023, price: 52000, originalCurrencyCode: "USD", mileage: 18000, fuelType: "Electric", transmission: "Automatic", bodyType: "Coupe", location: "Kyiv, Ukraine", imageUrl: null, isNew: false },
+  { id: 10, make: "BMW", model: "X5", trimOrVariant: "Design", year: 2024, price: 55000, originalCurrencyCode: "USD", mileage: 19000, fuelType: "Electric", transmission: "Automatic", bodyType: "Pickup", location: "Lviv, Ukraine", imageUrl: null, isNew: false },
+  { id: 11, make: "Tesla", model: "Model 3", trimOrVariant: "Vintage", year: 2020, price: 15000, originalCurrencyCode: "USD", mileage: 20000, fuelType: "Electric", transmission: "Automatic", bodyType: null, location: "Kyiv, Ukraine", imageUrl: null, isNew: false },
+  { id: 12, make: "Tesla", model: "Model 3", trimOrVariant: "Classic", year: 2019, price: 14000, originalCurrencyCode: "USD", mileage: 21000, fuelType: "Electric", transmission: "Automatic", bodyType: "Hatchback", location: "Kyiv, Ukraine", imageUrl: null, isNew: false },
+];
+
+const BODY_TYPE_CHOICES = ["Sedan", "Hatchback", "Wagon", "SUV", "Coupe", "Van", "Pickup"];
+
+const bodyTypeFilter = (page: Page): Locator => page.locator("#listings-body-type-filter");
+
+// A body type is a plain selector: one change is one applied filter and one listings request, and
+// no extra action is needed to commit it. Below the desktop breakpoint the control only exists
+// inside the modal panel, so the panel is opened first and closed through its own primary action;
+// at desktop widths the same selector is already reachable in the sidebar.
+const selectBodyType = async (page: Page, value: string, applyName = "Show results"): Promise<void> => {
+  const isModal = await openFilterPanelWhenModal(page);
+  await bodyTypeFilter(page).selectOption(value);
+  if (isModal) {
+    await closeFilterPanelWithResults(page, applyName);
+  }
+};
+
+// The `.metadata` block starts with the model year, so the year column identifies each rendered
+// card in DOM order without depending on how the make/model labels are split.
+const renderedCardYears = async (page: Page): Promise<string[]> =>
+  (await page.locator(".listing-card .metadata span:first-of-type").allInnerTexts()).map(normalizeSpaces);
 
 // 14 listings for the keyword-search tests. Each search case below is chosen so one field is the
 // only matching one:
@@ -603,6 +663,11 @@ test.describe("Listings screen", () => {
     await expect(sortFilter.locator("option:checked")).toHaveText("Default order");
     await expect(page.locator("#listings-fuel-filter option")).toHaveText(["All fuels", "Petrol", "Diesel", "Electric", "Hybrid"]);
     await expect(page.locator("#listings-transmission-filter option")).toHaveText(["All transmissions", "Automatic", "Manual"]);
+    // The body type selector carries one unset entry plus every defined choice, in enum order.
+    await expect(bodyTypeFilter(page), "body type selector stays independent of the seeded catalog")
+      .toHaveCount(1);
+    await expect(bodyTypeFilter(page).locator("option")).toHaveText(["All body types", ...BODY_TYPE_CHOICES]);
+    await expect(bodyTypeFilter(page)).toHaveValue("");
   });
 
   test("back button returns home", async ({ page }) => {
@@ -3196,6 +3261,9 @@ test.describe("Listings screen", () => {
 
     await page.getByRole("button", { name: "Next" }).click();
     await expect(page.locator(".pagination-indicator")).toHaveText("Page 2 of 2");
+    // A body type applied last is cleared by the same reset, and it also resets the page back to 1.
+    await selectBodyType(page, "SUV");
+    await expect(page.locator(".pagination-indicator")).toHaveText("Page 1 of 1");
     const requestsBeforeReset = requestedQueries.length;
 
     await page.getByRole("button", { name: "Clear filters", exact: true }).click();
@@ -3217,6 +3285,7 @@ test.describe("Listings screen", () => {
     await expect(page.locator("#listings-mileage-to")).toHaveValue("");
     await expect(page.locator("#listings-fuel-filter")).toHaveValue("");
     await expect(page.locator("#listings-transmission-filter")).toHaveValue("");
+    await expect(bodyTypeFilter(page)).toHaveValue("");
   });
 
   test("removing the make chip during a pending model-options request leaves no stale model state", async ({ page }) => {
@@ -3276,22 +3345,22 @@ test.describe("Listings screen", () => {
         label: "en", preferences: DEFAULT_PREFERENCES, group: "Applied filters", clear: "Clear filters",
         apply: "Show results",
         removeName: (kind: string, value: string) => `Remove ${kind} filter: ${value}`,
-        kinds: ["Make", "Model", "Location", "Model year from", "Model year to", "Mileage from (km)", "Mileage to (km)", "Fuel", "Transmission"],
-        values: ["Tesla", "Model 3", "Kyiv, Ukraine", "2003", "2032", "5000", "20000", "Electric", "Automatic"],
+        kinds: ["Make", "Model", "Location", "Model year from", "Model year to", "Mileage from (km)", "Mileage to (km)", "Fuel", "Transmission", "Body type"],
+        values: ["Tesla", "Model 3", "Kyiv, Ukraine", "2003", "2032", "5000", "20000", "Electric", "Automatic", "SUV"],
       },
       {
         label: "uk", preferences: { Language: "uk", RegionalFormat: "uk-UA", CurrencyCode: "UAH" },
         group: "Застосовані фільтри", clear: "Скинути фільтри", apply: "Показати результати",
         removeName: (kind: string, value: string) => `Видалити фільтр «${kind}»: ${value}`,
-        kinds: ["Марка", "Модель", "Локація", "Рік випуску від", "Рік випуску до", "Пробіг від (км)", "Пробіг до (км)", "Паливо", "Коробка"],
-        values: ["Tesla", "Model 3", "Kyiv, Ukraine", "2003", "2032", "5000", "20000", "Електро", "Автомат"],
+        kinds: ["Марка", "Модель", "Локація", "Рік випуску від", "Рік випуску до", "Пробіг від (км)", "Пробіг до (км)", "Паливо", "Коробка", "Тип кузова"],
+        values: ["Tesla", "Model 3", "Kyiv, Ukraine", "2003", "2032", "5000", "20000", "Електро", "Автомат", "Позашляховик"],
       },
       {
         label: "ru", preferences: { Language: "ru", RegionalFormat: "ru-RU", CurrencyCode: "UAH" },
         group: "Применённые фильтры", clear: "Сбросить фильтры", apply: "Показать результаты",
         removeName: (kind: string, value: string) => `Удалить фильтр «${kind}»: ${value}`,
-        kinds: ["Марка", "Модель", "Локация", "Год выпуска от", "Год выпуска до", "Пробег от (км)", "Пробег до (км)", "Топливо", "Коробка"],
-        values: ["Tesla", "Model 3", "Kyiv, Ukraine", "2003", "2032", "5000", "20000", "Электро", "Автомат"],
+        kinds: ["Марка", "Модель", "Локация", "Год выпуска от", "Год выпуска до", "Пробег от (км)", "Пробег до (км)", "Топливо", "Коробка", "Тип кузова"],
+        values: ["Tesla", "Model 3", "Kyiv, Ukraine", "2003", "2032", "5000", "20000", "Электро", "Автомат", "Внедорожник"],
       },
     ];
 
@@ -3302,12 +3371,13 @@ test.describe("Listings screen", () => {
         await seedPreferences(page, locale.preferences, ".listings-page");
         // Applying the whole set closes the mobile panel through its own localized primary action.
         await applyEveryFilter(page, locale.apply);
+        await selectBodyType(page, "SUV", locale.apply);
 
         await expect(page.getByRole("group", { name: locale.group }), `${locale.label} chip group`).toBeVisible();
         const expectedChips = locale.kinds.map((kind, index) => `${kind}: ${locale.values[index]}`);
         await expectChipTexts(page, expectedChips, `${locale.label} chip labels at ${viewportSize.width}px`);
         await expect(page.locator(".filter-chip-value"), `${locale.label} data values stay untranslated`)
-          .toHaveText(["Tesla", "Model 3", "Kyiv, Ukraine", "2003", "2032", "5000", "20000", locale.values[7], locale.values[8]]);
+          .toHaveText(["Tesla", "Model 3", "Kyiv, Ukraine", "2003", "2032", "5000", "20000", locale.values[7], locale.values[8], locale.values[9]]);
 
         for (let index = 0; index < locale.kinds.length; index++) {
           await expect(
@@ -4241,6 +4311,7 @@ test.describe("Listings screen", () => {
       await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
       await applyEveryFilter(page);
       await openFilterPanelWhenModal(page);
+      await bodyTypeFilter(page).selectOption("SUV");
 
       const duplicates = await page.evaluate(() => {
         const counts = new Map<string, number>();
@@ -4257,6 +4328,7 @@ test.describe("Listings screen", () => {
       for (const selector of [
         "#listings-make-filter", "#listings-location-filter", "#listings-year-from", "#listings-year-to",
         "#listings-mileage-from", "#listings-mileage-to", "#listings-fuel-filter", "#listings-transmission-filter",
+        "#listings-body-type-filter",
       ]) {
         await expect(page.locator(selector), `${selector} appears once at ${viewportSize.width}px}`).toHaveCount(1);
       }
@@ -4270,12 +4342,12 @@ test.describe("Listings screen", () => {
         "Make: Tesla", "Model: Model 3", "Location: Kyiv, Ukraine",
         "Model year from: 2003", "Model year to: 2032",
         "Mileage from (km): 5000", "Mileage to (km): 20000",
-        "Fuel: Electric", "Transmission: Automatic",
+        "Fuel: Electric", "Transmission: Automatic", "Body type: SUV",
       ], `chips stay populated at ${viewportSize.width}px`);
 
       const chips = page.locator(".filter-chip");
-      await expect(chips, `chip count at ${viewportSize.width}px`).toHaveCount(9);
-      for (let index = 0; index < 9; index++) {
+      await expect(chips, `chip count at ${viewportSize.width}px`).toHaveCount(10);
+      for (let index = 0; index < 10; index++) {
         const box = await chips.nth(index).boundingBox();
         expect(box, `chip ${index} bounds at ${viewportSize.width}px`).not.toBeNull();
         expect(box!.x, `chip ${index} left edge at ${viewportSize.width}px`).toBeGreaterThanOrEqual(0);
@@ -4286,6 +4358,7 @@ test.describe("Listings screen", () => {
       // The panel's own controls stay inside the viewport while the chips are populated.
       for (const selector of [
         "#listings-make-filter", "#listings-year-from", "#listings-mileage-to", "#listings-transmission-filter",
+        "#listings-body-type-filter",
       ]) {
         const box = await page.locator(selector).boundingBox();
         expect(box, `${selector} bounds at ${viewportSize.width}px`).not.toBeNull();
@@ -4308,6 +4381,227 @@ test.describe("Listings screen", () => {
         await expect(filterTrigger(page), `no trigger at ${viewportSize.width}px`).toBeHidden();
         await expect(page.locator(".filter-panel-actions"), `no action row at ${viewportSize.width}px`)
           .toHaveCount(0);
+      }
+    }
+  });
+
+  // --- Body type -------------------------------------------------------------------------------
+  // Body type is an optional enum on a published listing. The selector is the filter itself: one
+  // change is one applied filter and one listings request, the API narrows before it counts and
+  // pages, and so the result count, the chip row, and the paging indicator all follow the same
+  // filtered set.
+  test("body type selector filters the catalog, composes with make, model and sort, and restarts on page 1", async ({ page }) => {
+    const allListings = createBodyTypeFixture();
+    const requestedQueries: string[] = [];
+    await mockFilterableListingsRoutes(page, allListings, requestedQueries);
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await gotoApp(page, "/listings", ".listings-page");
+    await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
+
+    // Unfiltered the fixture spans two result pages, so the page reset is observable.
+    await expect(page.locator(".result-count")).toHaveText("12 results");
+    await expect(page.locator(".listing-card")).toHaveCount(8);
+    await page.getByRole("button", { name: "Next" }).click();
+    await expect(page.locator(".pagination-indicator")).toHaveText("Page 2 of 2");
+
+    await selectBodyType(page, "SUV");
+    await expect(bodyTypeFilter(page)).toHaveValue("SUV");
+    await expect(page.locator(".result-count")).toHaveText("4 results");
+    await expect(page.locator(".listing-card")).toHaveCount(4);
+    await expect(page.locator(".pagination-indicator")).toHaveText("Page 1 of 1");
+    await expectChipTexts(page, ["Body type: SUV"], "body type chip");
+    expect(Object.fromEntries(lastQuery(requestedQueries))).toEqual({ bodyType: "SUV", page: "1", pageSize: "8" });
+
+    // Make and model narrow the same result set while the body selection stays applied.
+    await selectComboboxOption(page, page.locator("#listings-make-filter"), "Tesla");
+    await expect(page.locator(".result-count")).toHaveText("4 results");
+    await selectComboboxOption(page, page.locator("#listings-model-filter"), "Model 3");
+    await expect(page.locator(".result-count")).toHaveText("3 results");
+    expect(lastQuery(requestedQueries).get("bodyType"), "body type stays applied with a model").toBe("SUV");
+    expect(lastQuery(requestedQueries).get("model")).toBe("Model 3");
+
+    // Sorting stays an independent axis and still runs over the filtered set. The card count alone
+    // cannot prove the re-sort finished (both orders hold three cards), so the reload settles
+    // first and renderedCardYears is awaited - it resolves its own allInnerTexts().
+    await page.locator("#listings-sort-filter").selectOption("year-desc");
+    await expect(page.locator(".listing-card")).toHaveCount(3);
+    await expect(page.locator(".listings-page")).toHaveAttribute("data-lacuna-loading", "false");
+    expect(await renderedCardYears(page)).toEqual(["2023", "2022", "2021"]);
+    expect(Object.fromEntries(lastQuery(requestedQueries)))
+      .toMatchObject({ sort: "year-desc", bodyType: "SUV", model: "Model 3", page: "1" });
+
+    // A body type the catalog does not have narrows the result set to nothing without dropping the
+    // other applied filters: the empty state shows and all three chips stay.
+    await selectBodyType(page, "Van");
+    await expect(page.locator(".listing-card")).toHaveCount(0);
+    await expect(page.locator(".browsing-feedback")).toContainText("No results found");
+    await expectChipTexts(page, ["Make: Tesla", "Model: Model 3", "Body type: Van"], "empty result chips");
+    expect(lastQuery(requestedQueries).get("bodyType")).toBe("Van");
+
+    // Removing only the body chip restores the model-scoped set and its sort.
+    await chipRemoveButton(page, "Remove Body type filter: Van").click();
+    await expect(bodyTypeFilter(page)).toHaveValue("");
+    expect(lastQuery(requestedQueries).has("bodyType"), "a removed body filter sends no bodyType").toBe(false);
+    await expect(page.locator(".result-count")).toHaveText("9 results");
+    await expectChipTexts(page, ["Make: Tesla", "Model: Model 3"], "chips after the body chip removal");
+  });
+
+  test("a listing with no body type stays in every unfiltered result and matches no body choice", async ({ page }) => {
+    const allListings = createBodyTypeFixture();
+    const requestedQueries: string[] = [];
+    await mockFilterableListingsRoutes(page, allListings, requestedQueries);
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await gotoApp(page, "/listings", ".listings-page");
+    await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
+
+    // A row that predates the body_type column is still published and still paginates.
+    await page.getByRole("button", { name: "Next" }).click();
+    await expect(page.locator(".pagination-indicator")).toHaveText("Page 2 of 2");
+    const secondPageModels = (await page.locator(".listing-card .model-heading").allInnerTexts())
+      .map(normalizeSpaces);
+    expect(secondPageModels, "the body-type-less row is in the unfiltered catalog").toContain("Model 3 Vintage");
+
+    // Every defined choice selects exactly its own rows and never the row with a null body type.
+    const expectedCounts: Record<string, number> = {
+      Sedan: 3, Hatchback: 1, Wagon: 1, SUV: 4, Coupe: 1, Van: 0, Pickup: 1,
+    };
+    for (const choice of BODY_TYPE_CHOICES) {
+      await selectBodyType(page, choice);
+      await expect(page.locator(".listing-card"), `body type ${choice} matches its own rows`)
+        .toHaveCount(expectedCounts[choice]);
+      expect(lastQuery(requestedQueries).get("bodyType"), `body type ${choice} reached the API`).toBe(choice);
+      if (expectedCounts[choice] > 0) {
+        const matchedModels = (await page.locator(".listing-card .model-heading").allInnerTexts())
+          .map(normalizeSpaces);
+        expect(matchedModels, `the body-type-less row never matches ${choice}`).not.toContain("Model 3 Vintage");
+      }
+    }
+
+    // Clearing the body chip returns the whole catalog, including the row with no body type.
+    await chipRemoveButton(page, "Remove Body type filter: Pickup").click();
+    await expect(bodyTypeFilter(page)).toHaveValue("");
+    await expectChipTexts(page, [], "body chip removal empties the chip row");
+    await expect(page.locator(".result-count")).toHaveText("12 results");
+  });
+
+  test("removing the body type chip clears only the body filter and keeps the other applied filters and the sort", async ({ page }) => {
+    const allListings = createBodyTypeFixture();
+    const requestedQueries: string[] = [];
+    await mockFilterableListingsRoutes(page, allListings, requestedQueries);
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await gotoApp(page, "/listings", ".listings-page");
+    await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
+
+    // Tesla (10) -> Electric (9) -> Automatic (8): every later filter narrows the same selection.
+    await selectComboboxOption(page, page.locator("#listings-make-filter"), "Tesla");
+    await page.locator("#listings-fuel-filter").selectOption("Electric");
+    await page.locator("#listings-transmission-filter").selectOption("Automatic");
+    await page.locator("#listings-sort-filter").selectOption("year-asc");
+    await expect(page.locator(".result-count")).toHaveText("8 results");
+
+    await selectBodyType(page, "SUV");
+    await expect(page.locator(".result-count")).toHaveText("4 results");
+    await expectChipTexts(page, ["Make: Tesla", "Fuel: Electric", "Transmission: Automatic", "Body type: SUV"],
+      "body chip joins the applied chips");
+
+    await chipRemoveButton(page, "Remove Body type filter: SUV").click();
+    await expect(bodyTypeFilter(page)).toHaveValue("");
+    expect(lastQuery(requestedQueries).has("bodyType"), "only the body filter was cleared").toBe(false);
+    await expect(page.locator(".result-count")).toHaveText("8 results");
+    await expect(page.locator(".pagination-indicator")).toHaveText("Page 1 of 1");
+    await expect(page.locator("#listings-fuel-filter")).toHaveValue("Electric");
+    await expect(page.locator("#listings-transmission-filter")).toHaveValue("Automatic");
+    await expect(page.locator("#listings-sort-filter")).toHaveValue("year-asc");
+    await expectChipTexts(page, ["Make: Tesla", "Fuel: Electric", "Transmission: Automatic"],
+      "chips after the body chip removal");
+  });
+
+  test("body type control, options, chip, and removal name are localized for EN, UK, and RU at 390, 768, and 1440px", async ({ page }) => {
+    await mockFilterableListingsRoutes(page, createBodyTypeFixture(), []);
+
+    const locales = [
+      {
+        label: "en", preferences: DEFAULT_PREFERENCES, apply: "Show results",
+        name: "Body type", unset: "All body types",
+        options: ["Sedan", "Hatchback", "Wagon", "SUV", "Coupe", "Van", "Pickup"],
+        kind: "Body type", value: "SUV", remove: "Remove Body type filter: SUV", empty: "No results found",
+        // The result-count word is the SharedResources "Results" value the screen renders for any
+        // count other than 1, so the count text is asserted in the locale the screen uses.
+        results: "results",
+      },
+      {
+        label: "uk", preferences: { Language: "uk", RegionalFormat: "uk-UA", CurrencyCode: "UAH" },
+        apply: "Показати результати",
+        name: "Тип кузова", unset: "Усі типи кузова",
+        options: ["Седан", "Хетчбек", "Універсал", "Позашляховик", "Купе", "Фургон", "Пікап"],
+        kind: "Тип кузова", value: "Позашляховик", remove: "Видалити фільтр «Тип кузова»: Позашляховик",
+        empty: "Результатів не знайдено",
+        results: "результатів",
+      },
+      {
+        label: "ru", preferences: { Language: "ru", RegionalFormat: "ru-RU", CurrencyCode: "UAH" },
+        apply: "Показать результаты",
+        name: "Тип кузова", unset: "Все типы кузова",
+        options: ["Седан", "Хэтчбек", "Универсал", "Внедорожник", "Купе", "Фургон", "Пикап"],
+        kind: "Тип кузова", value: "Внедорожник", remove: "Удалить фильтр «Тип кузова»: Внедорожник",
+        empty: "Результатов не найдено",
+        results: "результатов",
+      },
+    ];
+
+    for (const locale of locales) {
+      for (const viewportSize of [{ width: 390, height: 844 }, { width: 768, height: 900 }, { width: 1440, height: 900 }]) {
+        await page.setViewportSize(viewportSize);
+        await gotoApp(page, "/listings", ".listings-page");
+        await seedPreferences(page, locale.preferences, ".listings-page");
+        const isModal = viewportSize.width < 1024;
+        if (isModal) {
+          // Below the desktop breakpoint the selector lives inside the modal panel.
+          await openFilterPanel(page);
+        }
+
+        const width = viewportSize.width;
+        await expect(bodyTypeFilter(page), `${locale.label} control name at ${width}px`)
+          .toHaveAccessibleName(locale.name);
+        await expect(bodyTypeFilter(page).locator("option"), `${locale.label} choices at ${width}px`)
+          .toHaveText([locale.unset, ...locale.options]);
+        await expect(bodyTypeFilter(page), `${locale.label} unset entry is selected at ${width}px`)
+          .toHaveValue("");
+
+        // Selecting applies the filter immediately, in the panel or in the sidebar.
+        await bodyTypeFilter(page).selectOption("SUV");
+        await expect(bodyTypeFilter(page), `${locale.label} selection at ${width}px`).toHaveValue("SUV");
+
+        const overflow = await page.evaluate(() => Math.max(0, document.documentElement.scrollWidth - window.innerWidth));
+        expect(overflow, `${locale.label} horizontal overflow at ${width}px`).toBe(0);
+        const box = await bodyTypeFilter(page).boundingBox();
+        expect(box, `${locale.label} control bounds at ${width}px`).not.toBeNull();
+        expect(box!.x, `${locale.label} control left edge at ${width}px`).toBeGreaterThanOrEqual(0);
+        expect(Math.ceil(box!.x + box!.width), `${locale.label} control right edge at ${width}px`)
+          .toBeLessThanOrEqual(width);
+        // The control is reachable, not only painted: at modal widths the panel is scrollable.
+        await bodyTypeFilter(page).scrollIntoViewIfNeeded();
+        expect(await ownerAtElementCenter(page, "#listings-body-type-filter"), `${locale.label} control is hit-testable at ${width}px`)
+          .not.toBeNull();
+
+        if (isModal) {
+          await closeFilterPanelWithResults(page, locale.apply);
+        }
+
+        await expect(page.locator(".result-count"), `${locale.label} filtered count at ${width}px`)
+          .toHaveText(`4 ${locale.results}`);
+        await expectChipTexts(page, [`${locale.kind}: ${locale.value}`], `${locale.label} chip at ${width}px`);
+        await expect(chipRemoveButton(page, locale.remove), `${locale.label} chip removal name at ${width}px`)
+          .toHaveAccessibleName(locale.remove);
+
+        await chipRemoveButton(page, locale.remove).click();
+        await expect(bodyTypeFilter(page), `${locale.label} selector resets at ${width}px`).toHaveValue("");
+        await expect(chipRow(page), `${locale.label} chip row clears at ${width}px`).toHaveCount(0);
+        await expect(page.locator(".result-count"), `${locale.label} unfiltered count at ${width}px`)
+          .toHaveText(`12 ${locale.results}`);
       }
     }
   });

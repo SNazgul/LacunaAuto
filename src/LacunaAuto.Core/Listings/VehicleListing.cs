@@ -22,6 +22,8 @@ public sealed class VehicleListing
 
     public TransmissionType? Transmission { get; set; }
 
+    public BodyType? BodyType { get; set; }
+
     public string? Location { get; set; }
 
     public string? ImageUrl { get; set; }

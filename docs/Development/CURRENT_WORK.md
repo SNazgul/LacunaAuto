@@ -12,6 +12,7 @@ Continue milestone 2 browsing from the verified published-listing keyword search
 - [x] Verify removable applied-filter chips and the localized clear-filters action on `/listings` in the browser at 390 and 1440 px.
 - [x] Integrate explicit keyword search through the published-only API query, Web proxy, browser client, and `/listings` UI; verify literal matching, filter composition, localization, and responsive layout.
 - [x] Present the existing Listings filters through one full-screen mobile panel and persistent desktop sidebar; verify focus, localization, applied/draft state, and 390/768/1440 px layouts.
+- [x] Integrate the optional localized body type filter through the `/listings` UI, Web proxy, API, and published-only query; verify the nullable-column migration against an old-schema database, combined filtering before count and paging, EN/UK/RU localization, and 390/768/1440 px browser behavior.
 
 Keep the next change as a small end-to-end slice. Authentication, listing management, photo upload/storage, chat, and Hybrid work remain separate.
 
@@ -20,6 +21,13 @@ Keep the next change as a small end-to-end slice. Authentication, listing manage
 Choose the next agreed browsing behavior from the product roadmap. Keep prices in each listing's original currency until real conversion is explicitly implemented.
 
 ## Recently Completed
+
+- Task 23 body type filter verified on 2026-12-05 on `codex/23-body-type-filter`.
+  - Added an optional `BodyType` enum and nullable `vehicle_listings.body_type` column. The Development seed assigns realistic body types across sedan, SUV, and coupe listings. A disposable PostgreSQL 17 database was returned to the old schema with a published legacy row, then the API applied the new migration: the row remained published with a null body type, appeared without the body filter, and was excluded by a selected body type.
+  - `GET /api/listings/page` accepts a case-insensitive body type name; blank is unset, while unsupported and numeric values return the existing `400` listings-filter ProblemDetails with `traceId`. Published-only filtering composes with the existing predicates before count, sort, and paging. The Web proxy and browser client forward the parameter on the paged route only.
+  - `/listings` offers seven EN/UK/RU body type choices in the existing desktop sidebar and mobile panel. Selection applies immediately and resets to page 1; a localized removable chip and `Clear filters` preserve the existing applied/draft behavior, other filters, and sort. The screen contract was updated.
+  - API and Web builds passed; API tests passed **145/145**, UI.Shared tests **154/154**, and the full Listings Playwright suite **58/58**. Live Web → API → PostgreSQL requests verified combined filtering and unsupported-value passthrough. Browser tests exercised EN/UK/RU selected states at 390, 768, and 1440 px; screenshots of populated EN 390, UK 768, and RU 1440 views were inspected with no horizontal overflow.
+  - Full-solution restore, build, and test still stop at the existing `NETSDK1147` missing `maui-android` workload in the Hybrid and Frontend projects. No product-scope or roadmap change was made.
 
 - Task 22 mileage sorting for published Listings pages verified on 2026-12-04 on `codex/22-mileage-sorting`.
   - `GET /api/listings/page` accepts `mileage-asc` and `mileage-desc` alongside the existing year and default sorts. Every direction uses listing ID ascending to break ties. Combined filters and keyword search run before count and sorting; sorting precedes pagination. Blank or unsupported sort values retain ID order. Home and Details behavior is unchanged.

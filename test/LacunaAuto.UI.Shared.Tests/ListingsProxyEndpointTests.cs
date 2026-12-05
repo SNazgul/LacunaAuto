@@ -120,6 +120,81 @@ public sealed class ListingsProxyEndpointTests
         Assert.Equal("/api/listings/page?page=1&pageSize=8&q=road%5C%25_way", Assert.Single(fixture.Upstream.RequestTargets));
     }
 
+    // Body type is forwarded raw like the other enum filters, so the API keeps the only validation
+    // point and its 400 ProblemDetails reaches the browser unchanged.
+    [Fact]
+    public async Task PageRoute_ShouldForwardBodyTypeTogetherWithEveryExistingParameter()
+    {
+        await using var fixture = await StartProxyAsync(_ => JsonResponse("""{"items":[],"page":2,"pageSize":8,"totalCount":0,"totalPages":0}"""));
+
+        using var response = await fixture.Client.GetAsync(
+            "/api/listings/page?make=Tesla&model=Model%203&yearFrom=2022&yearTo=2023&sort=year-desc" +
+                "&fuelType=Electric&transmission=Automatic&bodyType=SUV&page=2&pageSize=8&mileageFrom=10000&mileageTo=15000" +
+                "&location=Kyiv%2C%20Ukraine",
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(
+            "/api/listings/page?make=Tesla&model=Model%203&yearFrom=2022&yearTo=2023&sort=year-desc" +
+                "&fuelType=Electric&transmission=Automatic&bodyType=SUV&page=2&pageSize=8&mileageFrom=10000&mileageTo=15000" +
+                "&location=Kyiv%2C%20Ukraine",
+            Assert.Single(fixture.Upstream.RequestTargets));
+    }
+
+    [Theory]
+    [InlineData("&bodyType=")]
+    [InlineData("&bodyType=%20%20")]
+    public async Task PageRoute_ShouldNotForwardBlankBodyType(string querySuffix)
+    {
+        await using var fixture = await StartProxyAsync(_ => JsonResponse("""{"items":[],"page":1,"pageSize":8,"totalCount":0,"totalPages":0}"""));
+
+        using var response = await fixture.Client.GetAsync(
+            $"/api/listings/page?make=Tesla&sort=year-desc&page=1&pageSize=8{querySuffix}",
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("/api/listings/page?make=Tesla&sort=year-desc&page=1&pageSize=8", Assert.Single(fixture.Upstream.RequestTargets));
+    }
+
+    [Fact]
+    public async Task PageRoute_ShouldPassApiBadRequestThroughWhenTheApiRejectsTheBodyType()
+    {
+        await using var fixture = await StartProxyAsync(request =>
+        {
+            Assert.Equal("/api/listings/page?bodyType=Bowling&page=1&pageSize=8", request);
+            return new HttpResponseMessage(HttpStatusCode.BadRequest)
+            {
+                Content = new StringContent(
+                    """{"title":"Invalid listings filters.","detail":"Query parameter 'bodyType' is unsupported.","traceId":"api-trace"}""",
+                    Encoding.UTF8,
+                    "application/problem+json")
+            };
+        });
+
+        using var response = await fixture.Client.GetAsync(
+            "/api/listings/page?bodyType=Bowling&page=1&pageSize=8",
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        using var payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+        Assert.Equal("Invalid listings filters.", payload.RootElement.GetProperty("title").GetString());
+        Assert.Equal("api-trace", payload.RootElement.GetProperty("traceId").GetString());
+    }
+
+    [Fact]
+    public async Task HomeAndOptionRoutes_ShouldNotForwardBodyTypeBecauseOnlyThePageRouteFiltersIt()
+    {
+        await using var fixture = await StartProxyAsync(_ => JsonResponse("""[]"""));
+
+        using var homeResponse = await fixture.Client.GetAsync("/api/listings?bodyType=SUV", TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.OK, homeResponse.StatusCode);
+        using var detailsResponse = await fixture.Client.GetAsync("/api/listings/123?bodyType=SUV", TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.OK, detailsResponse.StatusCode);
+
+        Assert.Equal(["/api/listings", "/api/listings/123"], fixture.Upstream.RequestTargets);
+    }
+
     [Fact]
     public async Task HomeAndOptionRoutes_ShouldNotForwardKeywordBecauseOnlyThePageRouteSearches()
     {

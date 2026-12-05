@@ -65,6 +65,11 @@ internal sealed class VehicleListingEntityConfiguration : IEntityTypeConfigurati
             .HasConversion<string>()
             .HasMaxLength(16);
 
+        builder.Property(listing => listing.BodyType)
+            .HasColumnName("body_type")
+            .HasConversion<string>()
+            .HasMaxLength(16);
+
         builder.Property(listing => listing.Location)
             .HasColumnName("location")
             .HasMaxLength(128);

@@ -169,6 +169,33 @@
   <data name="TransmissionType_Manual" xml:space="preserve">
     <value>Механіка</value>
   </data>
+  <data name="BodyType" xml:space="preserve">
+    <value>Тип кузова</value>
+  </data>
+  <data name="AllBodyTypes" xml:space="preserve">
+    <value>Усі типи кузова</value>
+  </data>
+  <data name="BodyType_Sedan" xml:space="preserve">
+    <value>Седан</value>
+  </data>
+  <data name="BodyType_Hatchback" xml:space="preserve">
+    <value>Хетчбек</value>
+  </data>
+  <data name="BodyType_Wagon" xml:space="preserve">
+    <value>Універсал</value>
+  </data>
+  <data name="BodyType_SUV" xml:space="preserve">
+    <value>Позашляховик</value>
+  </data>
+  <data name="BodyType_Coupe" xml:space="preserve">
+    <value>Купе</value>
+  </data>
+  <data name="BodyType_Van" xml:space="preserve">
+    <value>Фургон</value>
+  </data>
+  <data name="BodyType_Pickup" xml:space="preserve">
+    <value>Пікап</value>
+  </data>
   <data name="JustAdded" xml:space="preserve">
     <value>Щойно додано</value>
   </data>

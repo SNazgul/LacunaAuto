@@ -374,6 +374,20 @@
                     }
                 </select>
             </div>
+            <div class="body-type-filter">
+                <label class="visually-hidden" for="listings-body-type-filter">@Localizer["BodyType"]</label>
+                <select id="listings-body-type-filter"
+                        class="sort-filter-select"
+                        value="@_selectedBodyType"
+                        @onchange="OnBodyTypeSelectionChanged"
+                        disabled="@_isLoading">
+                    <option value="">@Localizer["AllBodyTypes"]</option>
+                    @foreach (var bodyType in Enum.GetValues<BodyType>())
+                    {
+                        <option value="@bodyType">@Localizer[$"BodyType_{bodyType}"]</option>
+                    }
+                </select>
+            </div>
             @if (_hasMakeOptionsError)
             {
                 <div class="make-options-error" role="alert">
@@ -540,6 +554,7 @@
     private string _selectedSort = string.Empty;
     private string _selectedFuelType = string.Empty;
     private string _selectedTransmission = string.Empty;
+    private string _selectedBodyType = string.Empty;
     private string _makeQuery = string.Empty;
     private string _modelQuery = string.Empty;
     private string _locationQuery = string.Empty;
@@ -684,6 +699,7 @@
                 _mileageTo,
                 selectedLocation,
                 selectedKeyword,
+                SelectedBodyTypeOrNull(),
                 request.Token);
 
             if (!IsCurrentRequest(requestVersion, request))
@@ -1570,6 +1586,15 @@
         await LoadAsync();
     }
 
+    // Body type is a plain selector with no draft: the change is the application, so it applies
+    // immediately, keeps every other applied filter, and restarts the result set on page 1.
+    private async Task OnBodyTypeSelectionChanged(ChangeEventArgs args)
+    {
+        _selectedBodyType = args.Value?.ToString() ?? string.Empty;
+        _currentPage = _defaultPage;
+        await LoadAsync();
+    }
+
     // Chips mirror the filters that are actually part of the applied request. A combobox or range
     // draft that was never applied never produces a chip, an unapplied bound has no chip, and the
     // sort selection is never a chip. Make/model/location values are stored catalog data and are
@@ -1650,6 +1675,14 @@
                 AppliedFilterKind.Transmission,
                 Localizer["Transmission"].Value,
                 Localizer[$"TransmissionType_{_selectedTransmission}"].Value));
+        }
+
+        if (!string.IsNullOrWhiteSpace(_selectedBodyType))
+        {
+            chips.Add(new AppliedFilterChip(
+                AppliedFilterKind.BodyType,
+                Localizer["BodyType"].Value,
+                Localizer[$"BodyType_{_selectedBodyType}"].Value));
         }
 
         return chips;
@@ -1767,6 +1800,15 @@
                 _selectedTransmission = string.Empty;
                 break;
 
+            case AppliedFilterKind.BodyType:
+                if (string.IsNullOrWhiteSpace(_selectedBodyType))
+                {
+                    return;
+                }
+
+                _selectedBodyType = string.Empty;
+                break;
+
             default:
                 return;
         }
@@ -1801,6 +1843,7 @@
         _mileageRangeError = null;
         _selectedFuelType = string.Empty;
         _selectedTransmission = string.Empty;
+        _selectedBodyType = string.Empty;
         _currentPage = _defaultPage;
 
         if (!hadAppliedFilters)
@@ -1919,6 +1962,11 @@
     private string? SelectedSearchOrNull()
     {
         return string.IsNullOrWhiteSpace(_appliedSearch) ? null : _appliedSearch.Trim();
+    }
+
+    private string? SelectedBodyTypeOrNull()
+    {
+        return string.IsNullOrWhiteSpace(_selectedBodyType) ? null : _selectedBodyType.Trim();
     }
 
     private string? SelectedSortOrNull()
@@ -2364,6 +2412,7 @@
         MileageTo,
         FuelType,
         Transmission,
+        BodyType,
     }
 
     private sealed record AppliedFilterChip(AppliedFilterKind Kind, string KindLabel, string ValueText);
