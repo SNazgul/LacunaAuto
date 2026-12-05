@@ -220,6 +220,65 @@ const mockLocationOptions = async (page: Page, listings: ListingCard[]): Promise
   });
 };
 
+// Mirrors GET /api/listings/currencies: the codes stay exactly as the listings store them,
+// duplicates are removed case-insensitively, and the list is sorted case-insensitively.
+const createCurrencyOptions = (listings: ListingCard[]): string[] => {
+  const seenCurrencies = new Set<string>();
+  const currencies: string[] = [];
+  for (const listing of listings) {
+    const currency = listing.originalCurrencyCode;
+    if (currency === null || currency.trim().length === 0) {
+      continue;
+    }
+
+    const key = currency.toLowerCase();
+    if (!seenCurrencies.has(key)) {
+      seenCurrencies.add(key);
+      currencies.push(currency);
+    }
+  }
+
+  return currencies.sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
+};
+
+const mockCurrencyOptions = async (page: Page, listings: ListingCard[]): Promise<void> => {
+  await page.route("**/api/listings/currencies", async route => {
+    await route.fulfill({ json: createCurrencyOptions(listings) });
+  });
+};
+
+// Only an amount the API could actually compare reaches the mocked route: the screen rejects a
+// grouped value, a third decimal, a negative amount, and anything outside numeric(12,2) locally.
+const parsePriceParam = (value: string | null): number | null => {
+  if (value === null) {
+    return null;
+  }
+
+  const normalized = value.trim();
+  if (normalized.length === 0) {
+    return null;
+  }
+
+  if (!/^\d+(\.\d{1,2})?$/.test(normalized)) {
+    return null;
+  }
+
+  const parsed = Number(normalized);
+  return parsed <= 9999999999.99 ? parsed : null;
+};
+
+// The API compares an amount only inside the currency it selects, so the same number held in
+// another currency never answers the same price request.
+const selectByCurrencyAndPrice = (
+  listings: ListingCard[],
+  currency: string | null,
+  priceFrom: number | null,
+  priceTo: number | null,
+): ListingCard[] => listings.filter(listing =>
+  (currency === null || listing.originalCurrencyCode.trim().toLowerCase() === currency.toLowerCase()) &&
+  (priceFrom === null || listing.price >= priceFrom) &&
+  (priceTo === null || listing.price <= priceTo));
+
 type RequestedPage = {
   page: number;
   make: string | null;
@@ -242,6 +301,7 @@ const mockListingsRoutes = async (
   });
   await page.route("**/api/listings/models*", async route => routeModelOptions(route, listings));
   await mockLocationOptions(page, listings);
+  await mockCurrencyOptions(page, listings);
   await page.route("**/api/listings/page*", async route => {
     const url = new URL(route.request().url());
     const make = normalizeFilter(url.searchParams.get("make"));
@@ -295,6 +355,7 @@ const mockFilterableListingsRoutes = async (
   });
   await page.route("**/api/listings/models*", async route => routeModelOptions(route, listings));
   await mockLocationOptions(page, listings);
+  await mockCurrencyOptions(page, listings);
   await page.route("**/api/listings/page*", async route => {
     const url = new URL(route.request().url());
     requestedQueries.push(url.searchParams.toString());
@@ -306,6 +367,9 @@ const mockFilterableListingsRoutes = async (
     const fuel = normalizeFilter(url.searchParams.get("fuelType"));
     const transmission = normalizeFilter(url.searchParams.get("transmission"));
     const bodyType = normalizeFilter(url.searchParams.get("bodyType"));
+    const currency = normalizeFilter(url.searchParams.get("currency"));
+    const priceFrom = parsePriceParam(url.searchParams.get("priceFrom"));
+    const priceTo = parsePriceParam(url.searchParams.get("priceTo"));
     const yearFrom = parseIntParam(url, "yearFrom");
     const yearTo = parseIntParam(url, "yearTo");
     const mileageFrom = parseMileageParam(url.searchParams.get("mileageFrom"));
@@ -335,6 +399,8 @@ const mockFilterableListingsRoutes = async (
     if (bodyType !== null) {
       filtered = selectByBody(filtered, bodyType);
     }
+
+    filtered = selectByCurrencyAndPrice(filtered, currency, priceFrom, priceTo);
 
     filtered = filtered.filter(listing =>
       (yearFrom === null || listing.year >= yearFrom) &&
@@ -4602,6 +4668,417 @@ test.describe("Listings screen", () => {
         await expect(chipRow(page), `${locale.label} chip row clears at ${width}px`).toHaveCount(0);
         await expect(page.locator(".result-count"), `${locale.label} unfiltered count at ${width}px`)
           .toHaveText(`12 ${locale.results}`);
+      }
+    }
+  });
+});
+
+// 12 listings for the source-currency price filter. Two listings share the numeric amount 45000
+// in different currencies (id 2 USD, id 5 EUR) so a bound can be shown to compare only inside its
+// own currency, one listing carries the exact numeric(12,2) upper edge 9999999999.99, one carries
+// a fractional 20000.5, one carries 1 (so a maximum of 0 matches nothing), and one carries 0 (so a
+// minimum of 0 is a real bound rather than an unset one).
+const createCurrencyPriceFixture = (): ListingCard[] => [
+  { id: 1, make: "Tesla", model: "Model 3", trimOrVariant: "Standard Range", year: 2021, price: 30000, originalCurrencyCode: "USD", mileage: 10000, fuelType: "Electric", transmission: "Automatic", bodyType: "Sedan", location: "Kyiv, Ukraine", imageUrl: null, isNew: false },
+  { id: 2, make: "Tesla", model: "Model 3", trimOrVariant: "Long Range", year: 2022, price: 45000, originalCurrencyCode: "USD", mileage: 11000, fuelType: "Electric", transmission: "Automatic", bodyType: "Sedan", location: "Kyiv, Ukraine", imageUrl: null, isNew: false },
+  { id: 3, make: "Tesla", model: "Model Y", trimOrVariant: "All-Wheel Drive", year: 2023, price: 55000, originalCurrencyCode: "USD", mileage: 12000, fuelType: "Electric", transmission: "Automatic", bodyType: "SUV", location: "Lviv, Ukraine", imageUrl: null, isNew: false },
+  { id: 4, make: "Skoda", model: "Octavia", trimOrVariant: "Ambition", year: 2020, price: 20000.5, originalCurrencyCode: "USD", mileage: 13000, fuelType: "Petrol", transmission: "Manual", bodyType: "Wagon", location: "Odesa, Ukraine", imageUrl: null, isNew: false },
+  { id: 5, make: "BMW", model: "X5", trimOrVariant: "xDrive", year: 2022, price: 45000, originalCurrencyCode: "EUR", mileage: 14000, fuelType: "Diesel", transmission: "Automatic", bodyType: "SUV", location: "Kyiv, Ukraine", imageUrl: null, isNew: false },
+  { id: 6, make: "BMW", model: "3 Series", trimOrVariant: "Touring", year: 2021, price: 20000.5, originalCurrencyCode: "EUR", mileage: 15000, fuelType: "Diesel", transmission: "Manual", bodyType: "Wagon", location: "Lviv, Ukraine", imageUrl: null, isNew: false },
+  { id: 7, make: "Audi", model: "Q5", trimOrVariant: "Base", year: 2019, price: 1, originalCurrencyCode: "EUR", mileage: 16000, fuelType: "Petrol", transmission: "Automatic", bodyType: "SUV", location: "Kharkiv, Ukraine", imageUrl: null, isNew: false },
+  { id: 8, make: "Toyota", model: "RAV4", trimOrVariant: "Hybrid", year: 2023, price: 1200000, originalCurrencyCode: "UAH", mileage: 17000, fuelType: "Hybrid", transmission: "Automatic", bodyType: "SUV", location: "Odesa, Ukraine", imageUrl: null, isNew: false },
+  { id: 9, make: "Toyota", model: "RAV4", trimOrVariant: "Comfort", year: 2022, price: 1520000, originalCurrencyCode: "UAH", mileage: 18000, fuelType: "Hybrid", transmission: "Automatic", bodyType: "SUV", location: "Kyiv, Ukraine", imageUrl: null, isNew: false },
+  { id: 10, make: "Skoda", model: "Fabia", trimOrVariant: "Celebration", year: 2018, price: 9999999999.99, originalCurrencyCode: "UAH", mileage: 19000, fuelType: "Petrol", transmission: "Manual", bodyType: "Hatchback", location: "Dnipro, Ukraine", imageUrl: null, isNew: false },
+  { id: 11, make: "Ford", model: "Focus", trimOrVariant: "Titanium", year: 2020, price: 30000, originalCurrencyCode: "GBP", mileage: 20000, fuelType: "Petrol", transmission: "Manual", bodyType: "Hatchback", location: "Lviv, Ukraine", imageUrl: null, isNew: false },
+  { id: 12, make: "Honda", model: "Civic", trimOrVariant: "City", year: 2024, price: 0, originalCurrencyCode: "USD", mileage: 21000, fuelType: "Electric", transmission: "Automatic", bodyType: "Sedan", location: "Kyiv, Ukraine", imageUrl: null, isNew: false },
+];
+
+const CURRENCY_CHOICES = ["EUR", "GBP", "UAH", "USD"];
+
+const currencyFilter = (page: Page): Locator => page.locator("#listings-currency-filter");
+const priceFromInput = (page: Page): Locator => page.locator("#listings-price-from");
+const priceToInput = (page: Page): Locator => page.locator("#listings-price-to");
+const priceError = (page: Page): Locator => page.locator("#listings-price-error");
+const priceGroup = (page: Page): Locator => page.locator(".price-filter");
+
+// The currency selector is a plain select: one change is one applied filter and one listings
+// request. Below the desktop breakpoint it only exists inside the modal panel, so the panel is
+// opened first and closed through its own primary action.
+const selectCurrency = async (page: Page, value: string, applyName = "Show results"): Promise<void> => {
+  const isModal = await openFilterPanelWhenModal(page);
+  await currencyFilter(page).selectOption(value);
+  if (isModal) {
+    await closeFilterPanelWithResults(page, applyName);
+  }
+};
+
+// A price bound is a draft until blur or Enter commits the pair, exactly like the mileage pair.
+const commitPriceBound = async (page: Page, bound: "from" | "to", value: string): Promise<void> => {
+  const input = bound === "from" ? priceFromInput(page) : priceToInput(page);
+  await input.fill(value);
+  await input.press("Enter");
+};
+
+test.describe("Listings source-currency price filter", () => {
+  test("the currency selector offers only the currencies the published catalog uses and applying one adds no price parameter", async ({ page }) => {
+    const allListings = createCurrencyPriceFixture();
+    const requestedQueries: string[] = [];
+    await mockFilterableListingsRoutes(page, allListings, requestedQueries);
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await gotoApp(page, "/listings", ".listings-page");
+    await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
+
+    await expect(currencyFilter(page)).toHaveAccessibleName("Currency");
+    await expect(currencyFilter(page).locator("option")).toHaveText(["All currencies", ...CURRENCY_CHOICES]);
+    await expect(currencyFilter(page)).toHaveValue("");
+    await expect(page.locator(".result-count")).toHaveText("12 results");
+    await expectChipTexts(page, [], "no currency is applied on a fresh screen");
+
+    await currencyFilter(page).selectOption("USD");
+    await expect(currencyFilter(page)).toHaveValue("USD");
+    const usdQuery = lastQuery(requestedQueries);
+    expect(usdQuery.get("currency"), "the applied currency travels as its own parameter").toBe("USD");
+    expect(usdQuery.has("priceFrom"), "a currency alone sends no price bound").toBe(false);
+    expect(usdQuery.has("priceTo"), "a currency alone sends no price bound").toBe(false);
+    await expect(page.locator(".result-count")).toHaveText("5 results");
+    await expectChipTexts(page, ["Currency: USD"], "currency chip after selecting a currency");
+
+    // Every card keeps its own stored code and amount; nothing is converted or relabelled.
+    const cardCurrencies = await page.locator(".listing-card .price").allInnerTexts();
+    expect(cardCurrencies.every(text => normalizeSpaces(text).includes("USD")), "filtered cards keep the source code").toBe(true);
+
+    // A code nobody uses is a valid empty result, not an error.
+    await currencyFilter(page).selectOption("GBP");
+    await expect(page.locator(".result-count")).toHaveText("1 result");
+    await expect(page.locator(".listing-card")).toHaveCount(1);
+
+    await currencyFilter(page).selectOption("");
+    await expect(currencyFilter(page)).toHaveValue("");
+    await expect(page.locator(".result-count")).toHaveText("12 results");
+    await expectChipTexts(page, [], "clearing the currency clears its chip");
+  });
+
+  test("the price group is editable only after a currency is applied and commits on Enter", async ({ page }) => {
+    const allListings = createCurrencyPriceFixture();
+    const requestedQueries: string[] = [];
+    await mockFilterableListingsRoutes(page, allListings, requestedQueries);
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await gotoApp(page, "/listings", ".listings-page");
+    await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
+
+    // Without an applied currency there is no currency to compare an amount inside of, so the
+    // fields are disabled and the group names itself instead of a currency.
+    await expect(priceGroup(page)).toHaveText(/Price range/);
+    await expect(priceFromInput(page)).toBeDisabled();
+    await expect(priceToInput(page)).toBeDisabled();
+
+    await currencyFilter(page).selectOption("USD");
+    await expect(priceFromInput(page)).toBeEnabled();
+    await expect(priceToInput(page)).toBeEnabled();
+    await expect(priceFromInput(page)).toHaveAttribute("placeholder", "USD");
+    await expect(priceToInput(page)).toHaveAttribute("placeholder", "USD");
+    await expect(priceFromInput(page)).toHaveAccessibleName("Price from");
+    await expect(priceToInput(page)).toHaveAccessibleName("Price to");
+
+    await commitPriceBound(page, "from", "30000");
+    const query = lastQuery(requestedQueries);
+    expect(query.get("currency")).toBe("USD");
+    expect(query.get("priceFrom")).toBe("30000");
+    expect(query.has("priceTo"), "an unset maximum stays unset").toBe(false);
+    // USD listings at or above 30000: 30000, 45000, 55000 - the 20000.5 and 0 rows drop out.
+    await expect(page.locator(".result-count")).toHaveText("3 results");
+    await expectChipTexts(page, ["Currency: USD", "Price from: 30000"], "currency and price chips together");
+
+    await commitPriceBound(page, "to", "45000");
+    const boundedQuery = lastQuery(requestedQueries);
+    expect(boundedQuery.get("priceFrom")).toBe("30000");
+    expect(boundedQuery.get("priceTo")).toBe("45000");
+    await expect(page.locator(".result-count")).toHaveText("2 results");
+    await expectChipTexts(page, ["Currency: USD", "Price from: 30000", "Price to: 45000"], "both bounds are chips");
+  });
+
+  test("an amount is compared only inside its own currency, so equal numbers in two currencies stay separate", async ({ page }) => {
+    const allListings = createCurrencyPriceFixture();
+    const requestedQueries: string[] = [];
+    await mockFilterableListingsRoutes(page, allListings, requestedQueries);
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await gotoApp(page, "/listings", ".listings-page");
+    await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
+
+    await currencyFilter(page).selectOption("USD");
+    await commitPriceBound(page, "from", "45000");
+    await commitPriceBound(page, "to", "45000");
+    await expect(page.locator(".result-count")).toHaveText("1 result");
+    await expect(page.locator(".listing-card .price")).toHaveText(/45,?000 USD/);
+
+    // The same bounds re-compared inside EUR match the EUR listing that holds the same number and
+    // never the USD one: the applied bounds survive the currency switch instead of being dropped.
+    await currencyFilter(page).selectOption("EUR");
+    const eurQuery = lastQuery(requestedQueries);
+    expect(eurQuery.get("currency")).toBe("EUR");
+    expect(eurQuery.get("priceFrom")).toBe("45000");
+    expect(eurQuery.get("priceTo")).toBe("45000");
+    await expect(page.locator(".result-count")).toHaveText("1 result");
+    await expect(page.locator(".listing-card .price")).toHaveText(/45,?000 EUR/);
+    await expectChipTexts(page, ["Currency: EUR", "Price from: 45000", "Price to: 45000"], "chips follow the new currency");
+
+    // A bound that no listing in that currency reaches is an empty result set.
+    await commitPriceBound(page, "from", "0");
+    await commitPriceBound(page, "to", "0");
+    await expect(page.locator(".result-count")).toHaveText("0 results");
+    await expect(page.locator(".browsing-feedback")).toContainText(/no results/i);
+  });
+
+  test("fractional and zero amounts round-trip exactly, and the numeric(12,2) upper edge is accepted", async ({ page }) => {
+    const allListings = createCurrencyPriceFixture();
+    const requestedQueries: string[] = [];
+    await mockFilterableListingsRoutes(page, allListings, requestedQueries);
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await gotoApp(page, "/listings", ".listings-page");
+    await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
+
+    await currencyFilter(page).selectOption("USD");
+    await commitPriceBound(page, "from", "20000.5");
+    await commitPriceBound(page, "to", "20000.50");
+    // The exact amount is sent with the trailing digit the user typed and the stored 20000.5 matches.
+    const fractionalQuery = lastQuery(requestedQueries);
+    expect(fractionalQuery.get("priceFrom")).toBe("20000.5");
+    expect(fractionalQuery.get("priceTo")).toBe("20000.50");
+    await expect(page.locator(".result-count")).toHaveText("1 result");
+
+    await commitPriceBound(page, "from", "0");
+    await commitPriceBound(page, "to", "0");
+    const zeroQuery = lastQuery(requestedQueries);
+    expect(zeroQuery.get("priceFrom"), "zero is a real bound, not an omitted one").toBe("0");
+    expect(zeroQuery.get("priceTo")).toBe("0");
+    await expect(page.locator(".result-count")).toHaveText("1 result");
+
+    // numeric(12,2) holds 9999999999.99: ten whole digits and two fractional digits, and the
+    // listing stored with exactly that amount is matched.
+    await currencyFilter(page).selectOption("UAH");
+    await commitPriceBound(page, "from", "9999999999.99");
+    await commitPriceBound(page, "to", "9999999999.99");
+    const upperEdgeQuery = lastQuery(requestedQueries);
+    expect(upperEdgeQuery.get("priceFrom")).toBe("9999999999.99");
+    await expect(page.locator(".result-count")).toHaveText("1 result");
+    await expectChipTexts(page, ["Currency: UAH", "Price from: 9999999999.99", "Price to: 9999999999.99"], "upper edge chips");
+  });
+
+  test("a rejected price draft is local: no request is issued and the last applied results stay on screen", async ({ page }) => {
+    const allListings = createCurrencyPriceFixture();
+    const requestedQueries: string[] = [];
+    await mockFilterableListingsRoutes(page, allListings, requestedQueries);
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await gotoApp(page, "/listings", ".listings-page");
+    await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
+
+    await currencyFilter(page).selectOption("USD");
+    await commitPriceBound(page, "from", "45000");
+    const appliedCount = requestedQueries.length;
+    await expect(page.locator(".result-count")).toHaveText("2 results");
+
+    const rejectedAmounts = ["10000000000", "-1", "abc", "1,000", "1.000", "1e4", "9999999999.999"];
+    for (const amount of rejectedAmounts) {
+      await priceFromInput(page).fill(amount);
+      await priceFromInput(page).press("Enter");
+      await expect(priceError(page), `${amount} is rejected locally`).toBeVisible();
+      await expect(priceError(page)).toHaveText("Enter an amount from 0 to 9999999999.99 with at most 2 decimal places");
+      await expect(priceFromInput(page)).toHaveAttribute("aria-invalid", "true");
+      expect(requestedQueries.length, `${amount} issues no listings request`).toBe(appliedCount);
+      await expect(page.locator(".result-count")).toHaveText("2 results");
+      await expectChipTexts(page, ["Currency: USD", "Price from: 45000"], `${amount} leaves the applied bounds untouched`);
+    }
+
+    // An inverted pair is its own localized error, and it too never reaches the API.
+    await priceFromInput(page).fill("45000");
+    await priceToInput(page).fill("30000");
+    await priceToInput(page).press("Enter");
+    await expect(priceError(page)).toHaveText("Minimum price cannot be greater than maximum price");
+    expect(requestedQueries.length, "an inverted pair issues no listings request").toBe(appliedCount);
+
+    // Correcting the draft applies it again and clears the error.
+    await priceToInput(page).fill("55000");
+    await priceToInput(page).press("Enter");
+    await expect(priceError(page)).toHaveCount(0);
+    expect(requestedQueries.length, "the corrected draft is applied").toBe(appliedCount + 1);
+    expect(lastQuery(requestedQueries).get("priceFrom")).toBe("45000");
+    expect(lastQuery(requestedQueries).get("priceTo")).toBe("55000");
+    await expect(page.locator(".result-count")).toHaveText("2 results");
+  });
+
+  test("clearing the currency drops the applied price bounds, their drafts, and their chips", async ({ page }) => {
+    const allListings = createCurrencyPriceFixture();
+    const requestedQueries: string[] = [];
+    await mockFilterableListingsRoutes(page, allListings, requestedQueries);
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await gotoApp(page, "/listings", ".listings-page");
+    await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
+
+    await currencyFilter(page).selectOption("USD");
+    await commitPriceBound(page, "from", "30000");
+    await commitPriceBound(page, "to", "45000");
+    await expect(page.locator(".result-count")).toHaveText("2 results");
+
+    await currencyFilter(page).selectOption("");
+    const clearedQuery = lastQuery(requestedQueries);
+    expect(clearedQuery.has("currency"), "the cleared currency is not sent").toBe(false);
+    expect(clearedQuery.has("priceFrom"), "the dependent bound is dropped with it").toBe(false);
+    expect(clearedQuery.has("priceTo"), "the dependent bound is dropped with it").toBe(false);
+    await expect(page.locator(".result-count")).toHaveText("12 results");
+    await expectChipTexts(page, [], "no chip survives the currency removal");
+    await expect(priceFromInput(page)).toHaveValue("");
+    await expect(priceToInput(page)).toHaveValue("");
+    await expect(priceFromInput(page)).toBeDisabled();
+
+    // Removing the price chip keeps the currency filter; removing the currency chip removes both.
+    await currencyFilter(page).selectOption("EUR");
+    await commitPriceBound(page, "from", "20000.5");
+    await expectChipTexts(page, ["Currency: EUR", "Price from: 20000.5"], "price chip joins the currency chip");
+    await chipRemoveButton(page, "Remove Price from filter: 20000.5").click();
+    await expect(currencyFilter(page)).toHaveValue("EUR");
+    expect(lastQuery(requestedQueries).get("currency")).toBe("EUR");
+    expect(lastQuery(requestedQueries).has("priceFrom"), "only the price bound was removed").toBe(false);
+    await expectChipTexts(page, ["Currency: EUR"], "currency chip survives the price chip removal");
+
+    await commitPriceBound(page, "from", "20000.5");
+    await chipRemoveButton(page, "Remove Currency filter: EUR").click();
+    await expect(currencyFilter(page)).toHaveValue("");
+    await expectChipTexts(page, [], "removing the currency chip removes the price chip with it");
+    await expect(priceFromInput(page)).toHaveValue("");
+  });
+
+  test("currency and price controls, chips, and the rejected-amount error are localized for EN, UK, and RU at 390, 768, and 1440px", async ({ page }) => {
+    const allListings = createCurrencyPriceFixture();
+    await mockFilterableListingsRoutes(page, allListings, []);
+
+    const locales = [
+      {
+        label: "en", preferences: DEFAULT_PREFERENCES, apply: "Show results",
+        currency: "Currency", allCurrencies: "All currencies", group: "Price range",
+        from: "Price from", to: "Price to",
+        invalid: "Enter an amount from 0 to 9999999999.99 with at most 2 decimal places",
+        currencyChip: "Currency: USD", fromChip: "Price from: 30000", toChip: "Price to: 45000",
+        removeCurrency: "Remove Currency filter: USD",
+        results: "results",
+      },
+      {
+        label: "uk", preferences: { Language: "uk", RegionalFormat: "uk-UA", CurrencyCode: "UAH" },
+        apply: "Показати результати",
+        currency: "Валюта", allCurrencies: "Усі валюти", group: "Ціна (у валюті пропозиції)",
+        from: "Ціна від у валюті пропозиції", to: "Ціна до у валюті пропозиції",
+        invalid: "Введіть суму від 0 до 9999999999,99 з щонайбільше 2 знаками після коми",
+        currencyChip: "Валюта: USD", fromChip: "Ціна від: 30000", toChip: "Ціна до: 45000",
+        removeCurrency: "Видалити фільтр «Валюта»: USD",
+        results: "результатів",
+      },
+      {
+        label: "ru", preferences: { Language: "ru", RegionalFormat: "ru-RU", CurrencyCode: "UAH" },
+        apply: "Показать результаты",
+        currency: "Валюта", allCurrencies: "Все валюты", group: "Цена (в валюте объявления)",
+        from: "Цена от в валюте объявления", to: "Цена до в валюте объявления",
+        invalid: "Введите сумму от 0 до 9999999999,99 не более чем с 2 знаками после запятой",
+        currencyChip: "Валюта: USD", fromChip: "Цена от: 30000", toChip: "Цена до: 45000",
+        removeCurrency: "Удалить фильтр «Валюта»: USD",
+        results: "результатов",
+      },
+    ];
+
+    for (const locale of locales) {
+      for (const viewportSize of [{ width: 390, height: 844 }, { width: 768, height: 900 }, { width: 1440, height: 900 }]) {
+        await page.setViewportSize(viewportSize);
+        await gotoApp(page, "/listings", ".listings-page");
+        await seedPreferences(page, locale.preferences, ".listings-page");
+        const width = viewportSize.width;
+        const isModal = width < 1024;
+
+        if (isModal) {
+          await openFilterPanel(page);
+        }
+
+        await expect(currencyFilter(page), `${locale.label} currency name at ${width}px`)
+          .toHaveAccessibleName(locale.currency);
+        await expect(currencyFilter(page).locator("option"), `${locale.label} currency choices at ${width}px`)
+          .toHaveText([locale.allCurrencies, ...CURRENCY_CHOICES]);
+        await expect(priceGroup(page), `${locale.label} price group name at ${width}px`)
+          .toHaveAccessibleName(locale.group);
+        await expect(priceFromInput(page), `${locale.label} lower bound name at ${width}px`)
+          .toHaveAccessibleName(locale.from);
+        await expect(priceToInput(page), `${locale.label} upper bound name at ${width}px`)
+          .toHaveAccessibleName(locale.to);
+        await expect(priceFromInput(page), `${locale.label} bounds are disabled without a currency at ${width}px`)
+          .toBeDisabled();
+
+        // Selected state: a currency is applied, both bounds are filled, and the panel closes
+        // through its own localized primary action below the desktop breakpoint.
+        await currencyFilter(page).selectOption("USD");
+        if (isModal) {
+          await closeFilterPanelWithResults(page, locale.apply);
+          await openFilterPanel(page);
+        }
+        await expect(currencyFilter(page), `${locale.label} selection at ${width}px`).toHaveValue("USD");
+        await expect(priceFromInput(page), `${locale.label} placeholder names the currency at ${width}px`)
+          .toHaveAttribute("placeholder", "USD");
+        await commitPriceBound(page, "from", "30000");
+        await commitPriceBound(page, "to", "45000");
+        await expect(priceFromInput(page), `${locale.label} applied lower bound at ${width}px`).toHaveValue("30000");
+        await expect(priceToInput(page), `${locale.label} applied upper bound at ${width}px`).toHaveValue("45000");
+
+        const overflow = await page.evaluate(() => Math.max(0, document.documentElement.scrollWidth - window.innerWidth));
+        expect(overflow, `${locale.label} horizontal overflow at ${width}px`).toBe(0);
+        for (const selector of ["#listings-currency-filter", "#listings-price-from", "#listings-price-to"]) {
+          const box = await page.locator(selector).boundingBox();
+          expect(box, `${locale.label} ${selector} bounds at ${width}px`).not.toBeNull();
+          expect(box!.x, `${locale.label} ${selector} left edge at ${width}px`).toBeGreaterThanOrEqual(0);
+          expect(Math.ceil(box!.x + box!.width), `${locale.label} ${selector} right edge at ${width}px`)
+            .toBeLessThanOrEqual(width);
+          await page.locator(selector).scrollIntoViewIfNeeded();
+          expect(await ownerAtElementCenter(page, selector), `${locale.label} ${selector} is hit-testable at ${width}px`)
+            .not.toBeNull();
+        }
+
+        if (isModal) {
+          await closeFilterPanelWithResults(page, locale.apply);
+        }
+
+        await expectChipTexts(page, [locale.currencyChip, locale.fromChip, locale.toChip],
+          `${locale.label} currency and price chips at ${width}px`);
+        await expect(page.locator(".result-count"), `${locale.label} filtered count at ${width}px`)
+          .toHaveText(`2 ${locale.results}`);
+
+        await page.screenshot({
+          path: `e2e-artifacts/currency-price-selected-${locale.label}-${width}.png`,
+          fullPage: true,
+        });
+
+        // The rejected amount is described in the same language as the rest of the group.
+        if (isModal) {
+          await openFilterPanel(page);
+        }
+        await priceFromInput(page).fill("10000000000");
+        await priceFromInput(page).press("Enter");
+        await expect(priceError(page), `${locale.label} rejected amount error at ${width}px`)
+          .toHaveText(locale.invalid);
+
+        await page.screenshot({
+          path: `e2e-artifacts/currency-price-${locale.label}-${width}.png`,
+          fullPage: true,
+        });
+
+        // Leaving the rejected draft behind must not leak into the next locale or width.
+        await priceFromInput(page).fill("30000");
+        await priceFromInput(page).press("Enter");
+        await expect(priceError(page)).toHaveCount(0);
+        if (isModal) {
+          await closeFilterPanelWithResults(page, locale.apply);
+        }
+        await chipRemoveButton(page, locale.removeCurrency).click();
+        await expectChipTexts(page, [], `${locale.label} chip row clears at ${width}px`);
       }
     }
   });

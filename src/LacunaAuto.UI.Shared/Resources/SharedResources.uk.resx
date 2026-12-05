@@ -336,6 +336,40 @@
   <data name="ChipMileageTo" xml:space="preserve">
     <value>Пробіг до (км)</value>
   </data>
+  <!-- Listings source-currency price filter -->
+  <data name="Currency" xml:space="preserve">
+    <value>Валюта</value>
+  </data>
+  <data name="AllCurrencies" xml:space="preserve">
+    <value>Усі валюти</value>
+  </data>
+  <data name="ErrorLoadingCurrencies" xml:space="preserve">
+    <value>Не вдалося завантажити валютні пропозиції</value>
+  </data>
+  <data name="NoCurrenciesAvailable" xml:space="preserve">
+    <value>Немає доступних валют</value>
+  </data>
+  <data name="PriceRange" xml:space="preserve">
+    <value>Ціна (у валюті пропозиції)</value>
+  </data>
+  <data name="PriceFrom" xml:space="preserve">
+    <value>Ціна від у валюті пропозиції</value>
+  </data>
+  <data name="PriceTo" xml:space="preserve">
+    <value>Ціна до у валюті пропозиції</value>
+  </data>
+  <data name="InvalidPriceRange" xml:space="preserve">
+    <value>Введіть суму від 0 до 9999999999,99 з щонайбільше 2 знаками після коми</value>
+  </data>
+  <data name="InvertedPriceRange" xml:space="preserve">
+    <value>Мінімальна ціна не може бути більшою за максимальну</value>
+  </data>
+  <data name="ChipPriceFrom" xml:space="preserve">
+    <value>Ціна від</value>
+  </data>
+  <data name="ChipPriceTo" xml:space="preserve">
+    <value>Ціна до</value>
+  </data>
   <!-- Listings responsive filter panel -->
   <data name="Filters" xml:space="preserve">
     <value>Фільтри</value>

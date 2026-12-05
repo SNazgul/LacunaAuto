@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -130,10 +131,38 @@ public sealed class ListingsClient(HttpClient httpClient)
         string? bodyType,
         CancellationToken cancellationToken)
     {
+        return await GetListingsPageAsync(
+            make, model, sort, yearFrom, yearTo, fuelType, transmission, page, pageSize,
+            mileageFrom, mileageTo, location, query, bodyType,
+            currency: null, priceFrom: null, priceTo: null, cancellationToken);
+    }
+
+    public async Task<PagedVehicleListingsModel> GetListingsPageAsync(
+        string? make,
+        string? model,
+        string? sort,
+        int? yearFrom,
+        int? yearTo,
+        string? fuelType,
+        string? transmission,
+        int page,
+        int pageSize,
+        int? mileageFrom,
+        int? mileageTo,
+        string? location,
+        string? query,
+        string? bodyType,
+        string? currency,
+        decimal? priceFrom,
+        decimal? priceTo,
+        CancellationToken cancellationToken)
+    {
         ValidatePagination(page, pageSize);
         ValidateMileageBound(mileageFrom, nameof(mileageFrom));
         ValidateMileageBound(mileageTo, nameof(mileageTo));
-        var route = BuildListingsPageRoute(make, model, sort, yearFrom, yearTo, fuelType, transmission, bodyType, page, pageSize, mileageFrom, mileageTo, location, query);
+        ValidatePriceBound(priceFrom, nameof(priceFrom));
+        ValidatePriceBound(priceTo, nameof(priceTo));
+        var route = BuildListingsPageRoute(make, model, sort, yearFrom, yearTo, fuelType, transmission, bodyType, page, pageSize, mileageFrom, mileageTo, location, query, currency, priceFrom, priceTo);
         return await _httpClient.GetFromJsonAsync<PagedVehicleListingsModel>(route, _jsonOptions, cancellationToken)
             ?? throw new JsonException("The paged listings response was empty.");
     }
@@ -209,6 +238,32 @@ public sealed class ListingsClient(HttpClient httpClient)
         return distinctLocations;
     }
 
+    // Currency options describe the published catalog rather than the active page filters, and a
+    // code stays exactly as the listing stores it because the price always remains in that currency.
+    public async Task<IReadOnlyList<string>> GetListingCurrenciesAsync(CancellationToken cancellationToken)
+    {
+        var currencies = await _httpClient.GetFromJsonAsync<List<string>>("api/listings/currencies", _jsonOptions, cancellationToken)
+            ?? throw new JsonException("The listing currencies response was empty.");
+
+        var distinctCurrencies = new List<string>(currencies.Count);
+        var seenCurrencies = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var currency in currencies)
+        {
+            if (string.IsNullOrWhiteSpace(currency))
+            {
+                continue;
+            }
+
+            if (seenCurrencies.Add(currency))
+            {
+                distinctCurrencies.Add(currency);
+            }
+        }
+
+        distinctCurrencies.Sort(StringComparer.OrdinalIgnoreCase);
+        return distinctCurrencies;
+    }
+
     public async Task<VehicleListingCardModel?> GetListingAsync(int id, CancellationToken cancellationToken)
     {
         using var response = await _httpClient.GetAsync($"api/listings/{id}", cancellationToken);
@@ -256,9 +311,12 @@ public sealed class ListingsClient(HttpClient httpClient)
         int? mileageFrom,
         int? mileageTo,
         string? location,
-        string? query)
+        string? query,
+        string? currency,
+        decimal? priceFrom,
+        decimal? priceTo)
     {
-        var queryValues = new List<string>(14);
+        var queryValues = new List<string>(17);
 
         if (!string.IsNullOrWhiteSpace(make))
         {
@@ -326,6 +384,25 @@ public sealed class ListingsClient(HttpClient httpClient)
             queryValues.Add($"q={Uri.EscapeDataString(query.Trim())}");
         }
 
+        // The currency code is a source value: it is trimmed and encoded, never case-folded, and
+        // an applied amount is formatted with invariant separators so the API reads the same number.
+        if (!string.IsNullOrWhiteSpace(currency))
+        {
+            queryValues.Add($"currency={Uri.EscapeDataString(currency.Trim())}");
+        }
+
+        var normalizedPriceFrom = FormatPriceBound(priceFrom);
+        if (normalizedPriceFrom is not null)
+        {
+            queryValues.Add($"priceFrom={Uri.EscapeDataString(normalizedPriceFrom)}");
+        }
+
+        var normalizedPriceTo = FormatPriceBound(priceTo);
+        if (normalizedPriceTo is not null)
+        {
+            queryValues.Add($"priceTo={Uri.EscapeDataString(normalizedPriceTo)}");
+        }
+
         return $"api/listings/page?{string.Join("&", queryValues)}";
     }
 
@@ -348,6 +425,22 @@ public sealed class ListingsClient(HttpClient httpClient)
         {
             throw new ArgumentOutOfRangeException(parameterName, mileage, "Mileage bounds must be greater than or equal to 0.");
         }
+    }
+
+    // A price bound is an amount in the applied source currency. Invariant formatting keeps the
+    // applied value exact on the wire whatever the browser culture is, so the API reads the number
+    // the screen actually showed.
+    private static void ValidatePriceBound(decimal? price, string parameterName)
+    {
+        if (price is < 0)
+        {
+            throw new ArgumentOutOfRangeException(parameterName, price, "Price bounds must be greater than or equal to 0.");
+        }
+    }
+
+    private static string? FormatPriceBound(decimal? price)
+    {
+        return price is null ? null : price.Value.ToString(CultureInfo.InvariantCulture);
     }
 
     private static string? NormalizeSort(string? sort)

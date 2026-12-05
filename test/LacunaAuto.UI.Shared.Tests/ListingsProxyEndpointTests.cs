@@ -316,6 +316,158 @@ public sealed class ListingsProxyEndpointTests
         Assert.Equal("/api/listings?make=Tesla&sort=year-desc", fixture.Upstream.RequestTargets[1]);
     }
 
+    // Currency options come from their own published-only route; the proxy forwards the path and
+    // passes the API body through untouched.
+    [Fact]
+    public async Task CurrenciesRoute_ShouldForwardToTheApiCurrenciesPathAndPassTheBodyThrough()
+    {
+        await using var fixture = await StartProxyAsync(_ => JsonResponse("""["EUR","UAH","USD"]"""));
+
+        using var response = await fixture.Client.GetAsync("/api/listings/currencies", TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("application/json", response.Content.Headers.ContentType?.MediaType);
+        Assert.Equal(["/api/listings/currencies"], fixture.Upstream.RequestTargets);
+        using var payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+        Assert.Equal(3, payload.RootElement.GetArrayLength());
+        Assert.Equal("UAH", payload.RootElement[1].GetString());
+    }
+
+    [Fact]
+    public async Task CurrenciesRoute_ShouldReturnBadGatewayWhenTheApiFails()
+    {
+        await using var fixture = await StartProxyAsync(_ => new HttpResponseMessage(HttpStatusCode.InternalServerError)
+        {
+            Content = new StringContent("{}", Encoding.UTF8, "application/json")
+        });
+
+        using var response = await fixture.Client.GetAsync("/api/listings/currencies", TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.BadGateway, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        using var payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+        Assert.Equal("Listings are temporarily unavailable.", payload.RootElement.GetProperty("title").GetString());
+    }
+
+    [Fact]
+    public async Task CurrenciesRoute_ShouldNotForwardFilterParametersBecauseTheOptionsAreUnfiltered()
+    {
+        await using var fixture = await StartProxyAsync(_ => JsonResponse("""["EUR","USD"]"""));
+
+        using var response = await fixture.Client.GetAsync(
+            "/api/listings/currencies?make=Tesla&currency=EUR&priceFrom=1000&bodyType=SUV",
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(["/api/listings/currencies"], fixture.Upstream.RequestTargets);
+    }
+
+    // The proxy keeps currency and price raw: it trims and encodes, but the API stays the only
+    // validation point so its 400 ProblemDetails reaches the browser unchanged.
+    [Fact]
+    public async Task PageRoute_ShouldForwardCurrencyAndPriceBoundsTogetherWithEveryExistingParameter()
+    {
+        await using var fixture = await StartProxyAsync(_ => JsonResponse("""{"items":[],"page":2,"pageSize":8,"totalCount":0,"totalPages":0}"""));
+
+        using var response = await fixture.Client.GetAsync(
+            "/api/listings/page?make=Tesla&model=Model%203&yearFrom=2022&yearTo=2023&sort=year-desc" +
+                "&fuelType=Electric&transmission=Automatic&bodyType=SUV&page=2&pageSize=8&mileageFrom=10000&mileageTo=15000" +
+                "&location=Kyiv%2C%20Ukraine&q=Auto%25_%20Group&currency=UAH&priceFrom=1000000&priceTo=1520000.50",
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(
+            "/api/listings/page?make=Tesla&model=Model%203&yearFrom=2022&yearTo=2023&sort=year-desc" +
+                "&fuelType=Electric&transmission=Automatic&bodyType=SUV&page=2&pageSize=8&mileageFrom=10000&mileageTo=15000" +
+                "&location=Kyiv%2C%20Ukraine&q=Auto%25_%20Group&currency=UAH&priceFrom=1000000&priceTo=1520000.50",
+            Assert.Single(fixture.Upstream.RequestTargets));
+    }
+
+    [Theory]
+    [InlineData("&currency=")]
+    [InlineData("&currency=%20%20")]
+    [InlineData("&priceFrom=")]
+    [InlineData("&priceTo=%20")]
+    [InlineData("&currency=&priceFrom=&priceTo=%20")]
+    public async Task PageRoute_ShouldNotForwardBlankCurrencyOrPriceBounds(string querySuffix)
+    {
+        await using var fixture = await StartProxyAsync(_ => JsonResponse("""{"items":[],"page":1,"pageSize":8,"totalCount":0,"totalPages":0}"""));
+
+        using var response = await fixture.Client.GetAsync(
+            $"/api/listings/page?make=Tesla&sort=year-desc&page=1&pageSize=8{querySuffix}",
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("/api/listings/page?make=Tesla&sort=year-desc&page=1&pageSize=8", Assert.Single(fixture.Upstream.RequestTargets));
+    }
+
+    [Fact]
+    public async Task PageRoute_ShouldPassApiBadRequestThroughWhenTheApiRejectsPriceBounds()
+    {
+        await using var fixture = await StartProxyAsync(request =>
+        {
+            Assert.Equal("/api/listings/page?page=1&pageSize=8&currency=USD&priceFrom=10000000000", request);
+            return new HttpResponseMessage(HttpStatusCode.BadRequest)
+            {
+                Content = new StringContent(
+                    """{"title":"Invalid price range parameters.","detail":"Query parameter 'priceFrom' must be less than or equal to 9999999999.99.","traceId":"api-trace"}""",
+                    Encoding.UTF8,
+                    "application/problem+json")
+            };
+        });
+
+        using var response = await fixture.Client.GetAsync(
+            "/api/listings/page?currency=USD&priceFrom=10000000000&page=1&pageSize=8",
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        using var payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+        Assert.Equal("Invalid price range parameters.", payload.RootElement.GetProperty("title").GetString());
+        Assert.Equal("api-trace", payload.RootElement.GetProperty("traceId").GetString());
+    }
+
+    [Fact]
+    public async Task PageRoute_ShouldPassApiBadRequestThroughWhenPriceBoundsHaveNoCurrency()
+    {
+        await using var fixture = await StartProxyAsync(_ => new HttpResponseMessage(HttpStatusCode.BadRequest)
+        {
+            Content = new StringContent(
+                """{"title":"Invalid listings filters.","detail":"Query parameter 'currency' is required when 'priceFrom' or 'priceTo' is provided.","traceId":"api-trace"}""",
+                Encoding.UTF8,
+                "application/problem+json")
+        });
+
+        using var response = await fixture.Client.GetAsync(
+            "/api/listings/page?priceFrom=1000&page=1&pageSize=8",
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        using var payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+        Assert.Equal("Invalid listings filters.", payload.RootElement.GetProperty("title").GetString());
+        Assert.Equal("api-trace", payload.RootElement.GetProperty("traceId").GetString());
+    }
+
+    [Fact]
+    public async Task HomeAndOptionRoutes_ShouldNotForwardCurrencyOrPriceBoundsBecauseOnlyThePageRouteFiltersThem()
+    {
+        await using var fixture = await StartProxyAsync(_ => JsonResponse("""[]"""));
+
+        using var homeResponse = await fixture.Client.GetAsync("/api/listings?currency=EUR&priceFrom=1000", TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.OK, homeResponse.StatusCode);
+        using var modelsResponse = await fixture.Client.GetAsync("/api/listings/models?make=Tesla&priceTo=1000", TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.OK, modelsResponse.StatusCode);
+        using var locationsResponse = await fixture.Client.GetAsync("/api/listings/locations?currency=EUR", TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.OK, locationsResponse.StatusCode);
+        using var detailsResponse = await fixture.Client.GetAsync("/api/listings/123?currency=EUR", TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.OK, detailsResponse.StatusCode);
+
+        Assert.Equal(
+            ["/api/listings", "/api/listings/models?make=Tesla", "/api/listings/locations", "/api/listings/123"],
+            fixture.Upstream.RequestTargets);
+    }
+
     private static HttpResponseMessage JsonResponse(string json)
     {
         return new HttpResponseMessage(HttpStatusCode.OK)
