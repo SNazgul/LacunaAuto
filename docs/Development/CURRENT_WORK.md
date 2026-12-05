@@ -2,7 +2,7 @@
 
 ## Current Goal
 
-Continue milestone 2 browsing from the verified published-listing keyword search and combined catalog filters.
+Continue milestone 2 browsing with source-currency price filtering for published listings.
 
 ## Now
 
@@ -13,14 +13,21 @@ Continue milestone 2 browsing from the verified published-listing keyword search
 - [x] Integrate explicit keyword search through the published-only API query, Web proxy, browser client, and `/listings` UI; verify literal matching, filter composition, localization, and responsive layout.
 - [x] Present the existing Listings filters through one full-screen mobile panel and persistent desktop sidebar; verify focus, localization, applied/draft state, and 390/768/1440 px layouts.
 - [x] Integrate the optional localized body type filter through the `/listings` UI, Web proxy, API, and published-only query; verify the nullable-column migration against an old-schema database, combined filtering before count and paging, EN/UK/RU localization, and 390/768/1440 px browser behavior.
+- [x] Integrate a published-catalog currency selector and optional inclusive price bounds through `/listings`, Web proxy, and the published-only API query; verify source-currency comparison, combined filtering, validation, chips, EN/UK/RU localization, and populated 390/768/1440 px browser states.
 
 Keep the next change as a small end-to-end slice. Authentication, listing management, photo upload/storage, chat, and Hybrid work remain separate.
 
 ## Next
 
-Choose the next agreed browsing behavior from the product roadmap. Keep prices in each listing's original currency until real conversion is explicitly implemented.
+Review and integrate task 24 before selecting another browsing slice. Keep prices in each listing's original currency until real conversion is explicitly implemented.
 
 ## Recently Completed
+
+- Task 24 source-currency price filtering verified on 2026-12-05 on `codex/24-source-currency-price`.
+  - `GET /api/listings/currencies` returns sorted, case-insensitively distinct uppercase codes from published listings only, independently of page filters. `GET /api/listings/page` accepts a currency alone or optional inclusive `priceFrom`/`priceTo` within it, composes every predicate before count and paging, and compares no amount across currencies. Bounds without currency and invalid ranges return 400 ProblemDetails with `traceId`. The Web proxy forwards valid and invalid page parameters and preserves API 400 responses; Home and Details are unchanged.
+  - `/listings` uses the existing desktop sidebar and mobile panel for the currency selector and price range. Price drafts apply on blur or Enter, and mobile `Show results` validates year, mileage, and price together. Invalid drafts preserve the applied results. Currency and each price bound have individual removable chips; clearing currency also clears its bounds. EN/UK/RU controls and errors were checked in populated states at 390, 768, and 1440 px, and representative screenshots were inspected without horizontal overflow.
+  - API tests passed **200/200** and UI.Shared client/proxy tests **186/186**. The full Listings Playwright spec completed **65/65** with one initial browser startup timeout that passed on retry; the seven focused price/currency cases passed **7/7** without retries. A disposable PostgreSQL 17 database on a separate port, reached through the running Web proxy and API, verified mixed USD/EUR amounts, published-only currency options, inclusive bounds, count/page, combined make filtering, and 400 validation. The two probe rows were removed after the live check.
+  - API and Release Web builds passed. Full-solution restore, build, and test still stop at the existing `NETSDK1147` missing `maui-android` workload in the Hybrid and Frontend projects. No product-scope or roadmap change was made.
 
 - Task 23 body type filter verified on 2026-12-05 on `codex/23-body-type-filter`.
   - Added an optional `BodyType` enum and nullable `vehicle_listings.body_type` column. The Development seed assigns realistic body types across sedan, SUV, and coupe listings. A disposable PostgreSQL 17 database was returned to the old schema with a published legacy row, then the API applied the new migration: the row remained published with a null body type, appeared without the body filter, and was excluded by a selected body type.

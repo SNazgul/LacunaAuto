@@ -998,6 +998,210 @@ public sealed class ListingsClientTests
         Assert.Null(listing.ImageUrl);
     }
 
+    // Currency and price travel together: the code is trimmed but never re-cased, and an amount is
+    // formatted with invariant separators so the API reads exactly the number the screen showed.
+    [Fact]
+    public async Task GetListingsPage_ShouldForwardCurrencyAndPriceBoundsWithEveryOtherFilter()
+    {
+        using var http = CreateHttpClient(request =>
+        {
+            Assert.Equal("/api/listings/page", request.RequestUri!.AbsolutePath);
+            Assert.Equal("?make=Tesla&model=Model%203&yearFrom=2022&yearTo=2023&sort=year-desc&fuelType=Electric&transmission=Automatic&bodyType=SUV&page=2&pageSize=1&mileageFrom=10000&mileageTo=15000&location=Kyiv%2C%20Ukraine&q=Auto%25_%20Group&currency=UAH&priceFrom=1000000&priceTo=1520000.5", request.RequestUri.Query);
+            return JsonResponse("""{"items":[],"page":2,"pageSize":1,"totalCount":2,"totalPages":2}""");
+        });
+
+        var page = await new ListingsClient(http).GetListingsPageAsync(
+            "Tesla", "Model 3", "year-desc", 2022, 2023, "Electric", "Automatic", 2, 1, 10000, 15000,
+            "Kyiv, Ukraine", "Auto%_ Group", "SUV", "UAH", 1000000m, 1520000.5m,
+            TestContext.Current.CancellationToken);
+        Assert.Equal(2, page.TotalCount);
+    }
+
+    [Theory]
+    [InlineData("UAH", "?page=1&pageSize=8&currency=UAH")]
+    [InlineData("  UAH  ", "?page=1&pageSize=8&currency=UAH")]
+    [InlineData("uah", "?page=1&pageSize=8&currency=uah")]
+    [InlineData("UAH,USD", "?page=1&pageSize=8&currency=UAH%2CUSD")]
+    public async Task GetListingsPage_ShouldTrimAndEncodeTheCurrencyQuery(string currency, string expectedQuery)
+    {
+        using var http = CreateHttpClient(request =>
+        {
+            Assert.Equal("/api/listings/page", request.RequestUri!.AbsolutePath);
+            Assert.Equal(expectedQuery, request.RequestUri.Query);
+            return JsonResponse("""{"items":[],"page":1,"pageSize":8,"totalCount":0,"totalPages":0}""");
+        });
+
+        var page = await new ListingsClient(http).GetListingsPageAsync(
+            null, null, null, null, null, null, null, 1, 8, null, null, null, null, null, currency, null, null,
+            TestContext.Current.CancellationToken);
+        Assert.Empty(page.Items);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task GetListingsPage_ShouldOmitBlankCurrencyQuery(string currency)
+    {
+        using var http = CreateHttpClient(request =>
+        {
+            Assert.Equal("/api/listings/page", request.RequestUri!.AbsolutePath);
+            Assert.Equal("?make=Tesla&sort=year-desc&page=2&pageSize=8", request.RequestUri.Query);
+            return JsonResponse("""{"items":[],"page":2,"pageSize":8,"totalCount":0,"totalPages":0}""");
+        });
+
+        var page = await new ListingsClient(http).GetListingsPageAsync(
+            "Tesla", null, "year-desc", null, null, null, null, 2, 8, null, null, null, null, null, currency, null, null,
+            TestContext.Current.CancellationToken);
+        Assert.Empty(page.Items);
+    }
+
+    // An unset bound is simply absent; a set one keeps its exact fractional part, and zero is a real
+    // bound rather than an omitted one.
+    [Theory]
+    [InlineData(null, null, "")]
+    [InlineData("0", null, "&priceFrom=0")]
+    [InlineData(null, "0", "&priceTo=0")]
+    [InlineData("19999.99", "20000", "&priceFrom=19999.99&priceTo=20000")]
+    [InlineData("9999999999.99", "9999999999.99", "&priceFrom=9999999999.99&priceTo=9999999999.99")]
+    public async Task GetListingsPage_ShouldFormatPriceBoundsInvariantly(string? priceFromText, string? priceToText, string expectedPriceQuery)
+    {
+        decimal? priceFrom = priceFromText is null ? null : decimal.Parse(priceFromText, System.Globalization.CultureInfo.InvariantCulture);
+        decimal? priceTo = priceToText is null ? null : decimal.Parse(priceToText, System.Globalization.CultureInfo.InvariantCulture);
+        using var http = CreateHttpClient(request =>
+        {
+            Assert.Equal("/api/listings/page", request.RequestUri!.AbsolutePath);
+            Assert.Equal($"?page=1&pageSize=8&currency=USD{expectedPriceQuery}", request.RequestUri.Query);
+            return JsonResponse("""{"items":[],"page":1,"pageSize":8,"totalCount":0,"totalPages":0}""");
+        });
+
+        var page = await new ListingsClient(http).GetListingsPageAsync(
+            null, null, null, null, null, null, null, 1, 8, null, null, null, null, null, "USD", priceFrom, priceTo,
+            TestContext.Current.CancellationToken);
+        Assert.Empty(page.Items);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task GetListingsPage_ShouldRejectNegativePriceBounds(bool useFromBound)
+    {
+        var requests = 0;
+        using var http = CreateHttpClient(_ =>
+        {
+            requests++;
+            return JsonResponse("{}");
+        });
+        var service = new ListingsClient(http);
+
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+            service.GetListingsPageAsync(
+                null, null, null, null, null, null, null, 1, 8, null, null, null, null, null, "USD",
+                priceFrom: useFromBound ? -0.01m : null,
+                priceTo: useFromBound ? null : -1m,
+                TestContext.Current.CancellationToken));
+        Assert.Equal(0, requests);
+    }
+
+    [Fact]
+    public async Task GetListingsPage_ShouldKeepCurrencyAndPriceBoundsOnEveryRequestedPage()
+    {
+        var queries = new List<string>();
+        using var http = CreateHttpClient(request =>
+        {
+            queries.Add(request.RequestUri!.Query);
+            return JsonResponse($$"""
+                {
+                  "items": [{{_cardJson}}],
+                  "page": {{queries.Count}},
+                  "pageSize": 1,
+                  "totalCount": 2,
+                  "totalPages": 2
+                }
+                """);
+        });
+        var service = new ListingsClient(http);
+
+        for (var pageNumber = 1; pageNumber <= 2; pageNumber++)
+        {
+            var page = await service.GetListingsPageAsync(
+                null, null, "year-asc", null, null, null, null, pageNumber, 1, null, null, null, null, null, "EUR", 12000m, 24000m,
+                TestContext.Current.CancellationToken);
+            Assert.Equal(8, Assert.Single(page.Items).Id);
+        }
+
+        Assert.Equal(2, queries.Count);
+        Assert.All(queries, query =>
+        {
+            Assert.Contains("currency=EUR", query);
+            Assert.Contains("priceFrom=12000", query);
+            Assert.Contains("priceTo=24000", query);
+        });
+        Assert.Contains("page=1&pageSize=1", queries[0]);
+        Assert.Contains("page=2&pageSize=1", queries[1]);
+    }
+
+    [Fact]
+    public async Task GetListingsPage_WithoutCurrencyOverload_ShouldNotAppendCurrencyOrPriceQuery()
+    {
+        using var http = CreateHttpClient(request =>
+        {
+            Assert.Equal("/api/listings/page", request.RequestUri!.AbsolutePath);
+            Assert.Equal("?bodyType=SUV&page=1&pageSize=8&location=Kyiv%2C%20Ukraine&q=Auto%25_Group", request.RequestUri.Query);
+            return JsonResponse("""{"items":[],"page":1,"pageSize":8,"totalCount":0,"totalPages":0}""");
+        });
+
+        var page = await new ListingsClient(http).GetListingsPageAsync(
+            null, null, null, null, null, null, null, 1, 8, null, null, "Kyiv, Ukraine", "Auto%_Group", "SUV",
+            TestContext.Current.CancellationToken);
+        Assert.Empty(page.Items);
+    }
+
+    [Fact]
+    public async Task GetListingsPage_ShouldSurfaceBadRequestFromProxyWhenTheApiRejectsPriceBounds()
+    {
+        using var http = CreateHttpClient(request =>
+        {
+            Assert.Equal("?page=1&pageSize=8&currency=USD&priceFrom=10000000000", request.RequestUri!.Query);
+            return new HttpResponseMessage(HttpStatusCode.BadRequest)
+            {
+                Content = new StringContent(
+                    """{"title":"Invalid price range parameters.","traceId":"trace"}""",
+                    Encoding.UTF8,
+                    "application/problem+json")
+            };
+        });
+
+        var exception = await Assert.ThrowsAsync<HttpRequestException>(() =>
+            new ListingsClient(http).GetListingsPageAsync(
+                null, null, null, null, null, null, null, 1, 8, null, null, null, null, null, "USD", 10000000000m, null,
+                TestContext.Current.CancellationToken));
+        Assert.Equal(HttpStatusCode.BadRequest, exception.StatusCode);
+    }
+
+    [Fact]
+    public async Task GetListingCurrencies_ShouldRequestTheCurrenciesRouteAndNormalizeDistinctValues()
+    {
+        using var http = CreateHttpClient(request =>
+        {
+            Assert.Equal("/api/listings/currencies", request.RequestUri!.AbsolutePath);
+            Assert.Equal(string.Empty, request.RequestUri.Query);
+            return JsonResponse("""["USD", "usd", "UAH", "", "EUR"]""");
+        });
+
+        var currencies = await new ListingsClient(http).GetListingCurrenciesAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(["EUR", "UAH", "USD"], currencies);
+    }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("{}")]
+    public async Task GetListingCurrencies_ShouldRejectAnUnusablePayload(string payload)
+    {
+        using var http = CreateHttpClient(_ => JsonResponse(payload));
+        await Assert.ThrowsAsync<JsonException>(() =>
+            new ListingsClient(http).GetListingCurrenciesAsync(TestContext.Current.CancellationToken));
+    }
+
     private static HttpResponseMessage JsonResponse(string json)
     {
         return new HttpResponseMessage(HttpStatusCode.OK)

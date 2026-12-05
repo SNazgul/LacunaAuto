@@ -336,6 +336,40 @@
   <data name="ChipMileageTo" xml:space="preserve">
     <value>Mileage to (km)</value>
   </data>
+  <!-- Listings source-currency price filter -->
+  <data name="Currency" xml:space="preserve">
+    <value>Currency</value>
+  </data>
+  <data name="AllCurrencies" xml:space="preserve">
+    <value>All currencies</value>
+  </data>
+  <data name="ErrorLoadingCurrencies" xml:space="preserve">
+    <value>Unable to load currency options</value>
+  </data>
+  <data name="NoCurrenciesAvailable" xml:space="preserve">
+    <value>No currencies available</value>
+  </data>
+  <data name="PriceRange" xml:space="preserve">
+    <value>Price range</value>
+  </data>
+  <data name="PriceFrom" xml:space="preserve">
+    <value>Price from</value>
+  </data>
+  <data name="PriceTo" xml:space="preserve">
+    <value>Price to</value>
+  </data>
+  <data name="InvalidPriceRange" xml:space="preserve">
+    <value>Enter an amount from 0 to 9999999999.99 with at most 2 decimal places</value>
+  </data>
+  <data name="InvertedPriceRange" xml:space="preserve">
+    <value>Minimum price cannot be greater than maximum price</value>
+  </data>
+  <data name="ChipPriceFrom" xml:space="preserve">
+    <value>Price from</value>
+  </data>
+  <data name="ChipPriceTo" xml:space="preserve">
+    <value>Price to</value>
+  </data>
   <!-- Listings responsive filter panel -->
   <data name="Filters" xml:space="preserve">
     <value>Filters</value>

@@ -16,11 +16,22 @@ public static class PublicListingsEndpoints
     private const string _sortMileageAsc = "mileage-asc";
     private const string _sortMileageDesc = "mileage-desc";
     private const string _mileageRangeProblemTitle = "Invalid mileage range parameters.";
+    private const string _priceRangeProblemTitle = "Invalid price range parameters.";
     private const int _defaultPage = 1;
     private const int _defaultPageSize = 8;
     private const int _maxPageSize = 24;
     private const int _minModelYear = 1886;
     private const int _maxModelYear = 9999;
+
+    // The persisted price column is numeric(12,2), so an accepted bound has the same shape:
+    // a non-negative amount with at most two fractional digits and at most ten whole digits.
+    private const decimal _minPriceAmount = 0m;
+    private const decimal _maxPriceAmount = 9999999999.99m;
+    private const int _maxPriceFractionalDigits = 2;
+    private const int _currencyCodeLength = 3;
+    private const NumberStyles _priceNumberStyles =
+        NumberStyles.AllowLeadingWhite | NumberStyles.AllowTrailingWhite |
+        NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint;
 
     public static IEndpointRouteBuilder MapPublicListingsEndpoints(this IEndpointRouteBuilder endpoints)
     {
@@ -54,7 +65,7 @@ public static class PublicListingsEndpoints
             .AllowAnonymous()
             .WithName("GetListingsPage")
             .WithSummary("Gets one published listings page for public browsing.")
-            .WithDescription("Returns paged published listings. Applies optional make, model, inclusive year and mileage bounds, fuel type, transmission, body type, exact case-insensitive location filters, and an optional free-text keyword that must appear as a case-insensitive literal substring in make, model, trim/variant, or location, before counting and paging. Optional `sort` supports `year-desc`, `year-asc`, `mileage-asc`, and `mileage-desc`; every direction uses listing ID ascending as the tie-breaker and runs after filtering and before paging.")
+            .WithDescription("Returns paged published listings. Applies optional make, model, inclusive year and mileage bounds, fuel type, transmission, body type, exact case-insensitive location filters, an optional source currency together with inclusive price bounds compared only within that currency, and an optional free-text keyword that must appear as a case-insensitive literal substring in make, model, trim/variant, or location, before counting and paging. Optional `sort` supports `year-desc`, `year-asc`, `mileage-asc`, and `mileage-desc`; every direction uses listing ID ascending as the tie-breaker and runs after filtering and before paging.")
             .Produces<PublicListingsPageDto>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status500InternalServerError);
@@ -104,6 +115,14 @@ public static class PublicListingsEndpoints
             .WithName("GetListingLocations")
             .WithSummary("Gets published listing locations for public browsing.")
             .WithDescription("Returns trimmed, case-insensitive distinct non-blank location labels from all published listings. Applies no page filters.")
+            .Produces<List<string>>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status500InternalServerError);
+
+        endpoints.MapGet("/api/listings/currencies", GetListingCurrenciesAsync)
+            .AllowAnonymous()
+            .WithName("GetListingCurrencies")
+            .WithSummary("Gets the currencies used by published listings.")
+            .WithDescription("Returns sorted, uppercase, case-insensitive distinct non-blank original currency codes from all published listings. Applies no page filters.")
             .Produces<List<string>>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status500InternalServerError);
 
@@ -196,6 +215,41 @@ public static class PublicListingsEndpoints
         return TypedResults.Ok(visibleLocations);
     }
 
+    // Currency options describe the published catalog, not the current page filters, so the
+    // selector offers every published currency even while another filter narrows the results.
+    // Normalize code casing for stable selector choices when stored casing differs.
+    private static async Task<IResult> GetListingCurrenciesAsync(
+        LacunaAutoDbContext dbContext,
+        CancellationToken cancellationToken)
+    {
+        var publishedCurrencies = await dbContext.Listings
+            .AsNoTracking()
+            .Where(listing => listing.IsPublished)
+            .OrderBy(listing => listing.Id)
+            .Select(listing => listing.OriginalCurrencyCode)
+            .ToListAsync(cancellationToken);
+
+        var visibleCurrencies = new List<string>(publishedCurrencies.Count);
+        var seenCurrencies = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var publishedCurrency in publishedCurrencies)
+        {
+            if (string.IsNullOrWhiteSpace(publishedCurrency))
+            {
+                continue;
+            }
+
+            var trimmedCurrency = publishedCurrency.Trim().ToUpperInvariant();
+            if (seenCurrencies.Add(trimmedCurrency))
+            {
+                visibleCurrencies.Add(trimmedCurrency);
+            }
+        }
+
+        visibleCurrencies.Sort(StringComparer.OrdinalIgnoreCase);
+
+        return TypedResults.Ok(visibleCurrencies);
+    }
+
     private static async Task<IResult> GetListingsPageAsync(
         string? q,
         string? make,
@@ -211,6 +265,9 @@ public static class PublicListingsEndpoints
         string? pageSize,
         string? mileageFrom,
         string? mileageTo,
+        string? currency,
+        string? priceFrom,
+        string? priceTo,
         HttpContext context,
         LacunaAutoDbContext dbContext,
         ILoggerFactory loggerFactory,
@@ -267,6 +324,37 @@ public static class PublicListingsEndpoints
                 "Query parameter 'mileageFrom' must be less than or equal to 'mileageTo'.");
         }
 
+        if (!TryParseCurrencyCode(currency, out var normalizedCurrency, out var currencyParseError))
+        {
+            return CreateInvalidFilterProblem(context, "Invalid listings filters.", currencyParseError);
+        }
+
+        if (!TryParsePriceBound(priceFrom, "priceFrom", out var normalizedPriceFrom, out var priceParseError) ||
+            !TryParsePriceBound(priceTo, "priceTo", out var normalizedPriceTo, out priceParseError))
+        {
+            return CreateInvalidFilterProblem(context, _priceRangeProblemTitle, priceParseError);
+        }
+
+        // A price amount is only comparable inside one currency, so a bound never travels without
+        // the source currency it belongs to.
+        if (normalizedCurrency is null && (normalizedPriceFrom is not null || normalizedPriceTo is not null))
+        {
+            return CreateInvalidFilterProblem(
+                context,
+                "Invalid listings filters.",
+                "Query parameter 'currency' is required when 'priceFrom' or 'priceTo' is provided.");
+        }
+
+        if (normalizedPriceFrom is not null &&
+            normalizedPriceTo is not null &&
+            normalizedPriceFrom > normalizedPriceTo)
+        {
+            return CreateInvalidFilterProblem(
+                context,
+                _priceRangeProblemTitle,
+                "Query parameter 'priceFrom' must be less than or equal to 'priceTo'.");
+        }
+
         var normalizedSort = NormalizePagedSort(sort);
         var normalizedLocation = NormalizeOptionalText(location);
         var normalizedKeyword = NormalizeOptionalText(q);
@@ -294,6 +382,16 @@ public static class PublicListingsEndpoints
         if (normalizedBodyType.HasValue)
         {
             filteredListingsQuery = filteredListingsQuery.Where(listing => listing.BodyType == normalizedBodyType.Value);
+        }
+
+        // The price bounds compare only listings whose own currency is the requested source
+        // currency, so equal amounts in different currencies are never treated as equal prices.
+        if (normalizedCurrency is not null)
+        {
+            filteredListingsQuery = ApplyCurrencyPriceBounds(
+                ApplyCurrencyFilter(filteredListingsQuery, dbContext, normalizedCurrency),
+                normalizedPriceFrom,
+                normalizedPriceTo);
         }
 
         if (normalizedKeyword is not null)
@@ -464,6 +562,45 @@ public static class PublicListingsEndpoints
                 listing.TrimOrVariant.Contains(keyword, StringComparison.InvariantCultureIgnoreCase)) ||
             (listing.Location != null &&
                 listing.Location.Contains(keyword, StringComparison.InvariantCultureIgnoreCase)));
+    }
+
+    // The currency code is a source value: the trimmed stored code is matched exactly and
+    // case-insensitively, and SQL wildcard characters in the request keep their literal meaning.
+    private static IQueryable<VehicleListing> ApplyCurrencyFilter(
+        IQueryable<VehicleListing> listings,
+        LacunaAutoDbContext dbContext,
+        string currency)
+    {
+        if (dbContext.Database.IsNpgsql())
+        {
+            var escapedCurrency = EscapeLikePattern(currency);
+            return listings.Where(
+                listing => EF.Functions.ILike(listing.OriginalCurrencyCode.Trim(), escapedCurrency, "\\"));
+        }
+
+        return listings.Where(
+            listing => string.Equals(
+                listing.OriginalCurrencyCode.Trim(), currency, StringComparison.InvariantCultureIgnoreCase));
+    }
+
+    // Amounts are compared only inside the currency the request selected, so a 20000 EUR listing
+    // is never matched by a 20000 USD bound.
+    private static IQueryable<VehicleListing> ApplyCurrencyPriceBounds(
+        IQueryable<VehicleListing> listings,
+        decimal? priceFrom,
+        decimal? priceTo)
+    {
+        if (priceFrom is not null)
+        {
+            listings = listings.Where(listing => listing.Price >= priceFrom.Value);
+        }
+
+        if (priceTo is not null)
+        {
+            listings = listings.Where(listing => listing.Price <= priceTo.Value);
+        }
+
+        return listings;
     }
 
     private static IQueryable<VehicleListing> ApplyYearBounds(
@@ -680,6 +817,94 @@ public static class PublicListingsEndpoints
         normalizedValue = parsedValue;
         parseError = string.Empty;
         return true;
+    }
+
+    // The persisted currency column is char(3), so an accepted request value has the same shape:
+    // three ASCII letters. Anything shorter or longer, a digit, punctuation, or several codes is
+    // rejected instead of guessed at, and a well-formed but unused code simply matches nothing.
+    private static bool TryParseCurrencyCode(
+        string? value,
+        out string? normalizedCurrency,
+        out string parseError)
+    {
+        normalizedCurrency = null;
+        parseError = string.Empty;
+
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return true;
+        }
+
+        var candidateCurrency = value.Trim();
+        if (candidateCurrency.Length != _currencyCodeLength ||
+            !candidateCurrency.All(character => character is >= 'a' and <= 'z' or >= 'A' and <= 'Z'))
+        {
+            parseError = $"Query parameter 'currency' must be a {_currencyCodeLength}-letter currency code.";
+            return false;
+        }
+
+        normalizedCurrency = candidateCurrency;
+        return true;
+    }
+
+    private static bool TryParsePriceBound(
+        string? value,
+        string parameterName,
+        out decimal? normalizedValue,
+        out string parseError)
+    {
+        normalizedValue = null;
+        parseError = string.Empty;
+
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return true;
+        }
+
+        var candidatePrice = value.Trim();
+
+        // Group separators and exponent notation are not part of the stored amount shape, so they
+        // are rejected rather than silently reinterpreted.
+        if (!decimal.TryParse(candidatePrice, _priceNumberStyles, CultureInfo.InvariantCulture, out var parsedPrice))
+        {
+            parseError = BuildPriceBoundError(parameterName);
+            return false;
+        }
+
+        if (parsedPrice < _minPriceAmount)
+        {
+            parseError = $"Query parameter '{parameterName}' must be greater than or equal to 0.";
+            return false;
+        }
+
+        if (parsedPrice > _maxPriceAmount)
+        {
+            parseError = $"Query parameter '{parameterName}' must be less than or equal to {_maxPriceAmount.ToString("0.00", CultureInfo.InvariantCulture)}.";
+            return false;
+        }
+
+        if (CountFractionalDigits(candidatePrice) > _maxPriceFractionalDigits)
+        {
+            parseError = BuildPriceBoundError(parameterName);
+            return false;
+        }
+
+        normalizedValue = parsedPrice;
+        return true;
+    }
+
+    private static string BuildPriceBoundError(string parameterName)
+    {
+        return
+            $"Query parameter '{parameterName}' must be a monetary amount between 0 and " +
+            $"{_maxPriceAmount.ToString("0.00", CultureInfo.InvariantCulture)} with at most " +
+            $"{_maxPriceFractionalDigits} decimal places.";
+    }
+
+    private static int CountFractionalDigits(string value)
+    {
+        var separatorIndex = value.IndexOf('.', StringComparison.Ordinal);
+        return separatorIndex < 0 ? 0 : value.Length - separatorIndex - 1;
     }
 
     private static ProblemHttpResult CreateInvalidPaginationProblem(HttpContext context, string detail)

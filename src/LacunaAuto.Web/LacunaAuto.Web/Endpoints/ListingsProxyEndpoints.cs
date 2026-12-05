@@ -14,14 +14,16 @@ public static class ListingsProxyEndpoints
     {
         endpoints.MapGet("/api/listings", (string? make, string? sort, IHttpClientFactory clients, HttpContext context, ILoggerFactory logs) =>
             ForwardAsync(BuildListingsRoute(make, sort), "api/listings", clients, context, logs, allowBadRequestPassthrough: false));
-        endpoints.MapGet("/api/listings/page", (string? q, string? make, string? model, string? yearFrom, string? yearTo, string? sort, string? fuelType, string? transmission, string? bodyType, string? location, string? page, string? pageSize, string? mileageFrom, string? mileageTo, IHttpClientFactory clients, HttpContext context, ILoggerFactory logs) =>
-            ForwardAsync(BuildListingsPageRoute(q, make, model, yearFrom, yearTo, sort, fuelType, transmission, bodyType, location, page, pageSize, mileageFrom, mileageTo), "api/listings/page", clients, context, logs, allowBadRequestPassthrough: true));
+        endpoints.MapGet("/api/listings/page", (string? q, string? make, string? model, string? yearFrom, string? yearTo, string? sort, string? fuelType, string? transmission, string? bodyType, string? location, string? page, string? pageSize, string? mileageFrom, string? mileageTo, string? currency, string? priceFrom, string? priceTo, IHttpClientFactory clients, HttpContext context, ILoggerFactory logs) =>
+            ForwardAsync(BuildListingsPageRoute(q, make, model, yearFrom, yearTo, sort, fuelType, transmission, bodyType, location, page, pageSize, mileageFrom, mileageTo, currency, priceFrom, priceTo), "api/listings/page", clients, context, logs, allowBadRequestPassthrough: true));
         endpoints.MapGet("/api/listings/makes", (IHttpClientFactory clients, HttpContext context, ILoggerFactory logs) =>
             ForwardAsync("api/listings/makes", "api/listings/makes", clients, context, logs, allowBadRequestPassthrough: false));
         endpoints.MapGet("/api/listings/models", (string? make, IHttpClientFactory clients, HttpContext context, ILoggerFactory logs) =>
             ForwardAsync(BuildListingsModelsRoute(make), "api/listings/models", clients, context, logs, allowBadRequestPassthrough: true));
         endpoints.MapGet("/api/listings/locations", (IHttpClientFactory clients, HttpContext context, ILoggerFactory logs) =>
             ForwardAsync("api/listings/locations", "api/listings/locations", clients, context, logs, allowBadRequestPassthrough: false));
+        endpoints.MapGet("/api/listings/currencies", (IHttpClientFactory clients, HttpContext context, ILoggerFactory logs) =>
+            ForwardAsync("api/listings/currencies", "api/listings/currencies", clients, context, logs, allowBadRequestPassthrough: false));
         endpoints.MapGet("/api/listings/{id:int}", (int id, IHttpClientFactory clients, HttpContext context, ILoggerFactory logs) =>
             ForwardAsync($"api/listings/{id}", $"api/listings/{id}", clients, context, logs, allowBadRequestPassthrough: false));
         return endpoints;
@@ -109,9 +111,12 @@ public static class ListingsProxyEndpoints
         string? page,
         string? pageSize,
         string? mileageFrom,
-        string? mileageTo)
+        string? mileageTo,
+        string? currency,
+        string? priceFrom,
+        string? priceTo)
     {
-        var queryValues = new List<string>(14);
+        var queryValues = new List<string>(17);
         if (!string.IsNullOrWhiteSpace(make))
         {
             queryValues.Add($"make={Uri.EscapeDataString(make.Trim())}");
@@ -140,6 +145,12 @@ public static class ListingsProxyEndpoints
         AppendRawQueryValue(queryValues, "mileageTo", mileageTo);
         AppendRawQueryValue(queryValues, "location", location);
         AppendRawQueryValue(queryValues, "q", query);
+
+        // Currency and price bounds are forwarded raw, so the API keeps the only validation point
+        // and its 400 ProblemDetails reaches the caller unchanged.
+        AppendRawQueryValue(queryValues, "currency", currency);
+        AppendRawQueryValue(queryValues, "priceFrom", priceFrom);
+        AppendRawQueryValue(queryValues, "priceTo", priceTo);
 
         return queryValues.Count == 0
             ? "api/listings/page"

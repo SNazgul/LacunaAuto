@@ -2366,6 +2366,618 @@ public sealed class PublicListingsEndpointTests
             "the seeded catalog must cover several body types so the filter is exercised");
     }
 
+    // A currency only enters the option list when a published listing actually uses it, and the
+    // options follow the whole published catalog rather than the filters of the current page.
+    [Fact]
+    public async Task GetListingCurrencies_ShouldReturnDistinctPublishedCurrenciesInSortedOrder()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var factory = new ListingsApiFactory();
+        await factory.SeedAsync(MixedCurrencyCatalog(), cancellationToken);
+
+        using var client = factory.CreateClient();
+        using var response = await client.GetAsync("/api/listings/currencies", cancellationToken);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var currencies = await response.Content.ReadFromJsonAsync<List<string>>(cancellationToken);
+
+        Assert.NotNull(currencies);
+        Assert.Equal(["EUR", "UAH", "USD"], currencies);
+    }
+
+    // Stored codes keep the spelling the listing carries, are trimmed, and are deduplicated
+    // case-insensitively so one currency produces exactly one selectable option.
+    [Fact]
+    public async Task GetListingCurrencies_ShouldTrimAndDeduplicateStoredCurrenciesCaseInsensitively()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var factory = new ListingsApiFactory();
+        await factory.SeedAsync(
+        [
+            CreateListing(1, true, "Tesla", "Model 3", originalCurrencyCode: "USD"),
+            CreateListing(2, true, "BMW", "X5", originalCurrencyCode: "Usd"),
+            CreateListing(3, true, "Toyota", "RAV4", originalCurrencyCode: " uAH "),
+            CreateListing(4, true, "Audi", "Q5", originalCurrencyCode: "EUR")
+        ], cancellationToken);
+
+        using var client = factory.CreateClient();
+        using var response = await client.GetAsync("/api/listings/currencies", cancellationToken);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var currencies = await response.Content.ReadFromJsonAsync<List<string>>(cancellationToken);
+
+        Assert.NotNull(currencies);
+        Assert.Equal(["EUR", "UAH", "USD"], currencies);
+    }
+
+    [Fact]
+    public async Task GetListingCurrencies_ShouldReturnEmptyArrayWhenNoPublishedListingHasAUsableCurrency()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var factory = new ListingsApiFactory();
+        await factory.SeedAsync(
+        [
+            CreateListing(1, isPublished: true, make: "Tesla", model: "Model 3", originalCurrencyCode: "   "),
+            CreateListing(2, isPublished: false, make: "BMW", model: "X5", originalCurrencyCode: "EUR")
+        ], cancellationToken);
+
+        using var client = factory.CreateClient();
+        using var response = await client.GetAsync("/api/listings/currencies", cancellationToken);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+        Assert.Equal(0, payload.RootElement.GetArrayLength());
+    }
+
+    // The selector must stay usable while other filters narrow the results, exactly like the
+    // location options do.
+    [Theory]
+    [InlineData("?make=Tesla")]
+    [InlineData("?page=3&pageSize=1")]
+    [InlineData("?bodyType=SUV&fuelType=Electric")]
+    [InlineData("?currency=EUR&priceFrom=1000&priceTo=2000")]
+    public async Task GetListingCurrencies_ShouldIgnoreBrowsingFilterParameters(string querySuffix)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var factory = new ListingsApiFactory();
+        await factory.SeedAsync(MixedCurrencyCatalog(), cancellationToken);
+
+        using var client = factory.CreateClient();
+        using var response = await client.GetAsync($"/api/listings/currencies{querySuffix}", cancellationToken);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var currencies = await response.Content.ReadFromJsonAsync<List<string>>(cancellationToken);
+
+        Assert.NotNull(currencies);
+        Assert.Equal(["EUR", "UAH", "USD"], currencies);
+    }
+
+    [Fact]
+    public async Task GetListingCurrencies_ShouldStayDistinctFromTheListingIdRoute()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var factory = new ListingsApiFactory();
+        await factory.SeedAsync([CreateListing(9, true, "Tesla", "Model 3")], cancellationToken);
+
+        using var client = factory.CreateClient();
+        using var currenciesResponse = await client.GetAsync("/api/listings/currencies", cancellationToken);
+        Assert.Equal(HttpStatusCode.OK, currenciesResponse.StatusCode);
+        using var detailsResponse = await client.GetAsync("/api/listings/9", cancellationToken);
+        Assert.Equal(HttpStatusCode.OK, detailsResponse.StatusCode);
+    }
+
+    // The stored code, a trimmed value, and any letter case all resolve to the same currency, and
+    // the request never re-cases the code the catalog stores.
+    [Theory]
+    [InlineData("currency=USD")]
+    [InlineData("currency=usd")]
+    [InlineData("currency=%20UsD%20")]
+    public async Task GetListingsPage_ShouldFilterByCurrencyCaseInsensitivelyAfterTrimming(string query)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var factory = new ListingsApiFactory();
+        await factory.SeedAsync(MixedCurrencyCatalog(), cancellationToken);
+
+        using var client = factory.CreateClient();
+        using var response = await client.GetAsync($"/api/listings/page?{query}&page=1&pageSize=8", cancellationToken);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var page = await response.Content.ReadFromJsonAsync<PublicListingsPageResponse>(cancellationToken);
+
+        Assert.NotNull(page);
+        Assert.Equal(4, page.TotalCount);
+        Assert.Equal([1, 3, 5, 7], page.Items.Select(listing => listing.Id));
+        Assert.All(page.Items, listing => Assert.Equal("USD", listing.OriginalCurrencyCode));
+    }
+
+    // The core rule of the slice: an amount is only comparable inside its own currency, so equal
+    // numeric prices in two currencies never answer the same price request.
+    [Fact]
+    public async Task GetListingsPage_ShouldNotMatchAnEqualAmountHeldInAnotherCurrency()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var factory = new ListingsApiFactory();
+        await factory.SeedAsync(MixedCurrencyCatalog(), cancellationToken);
+
+        using var client = factory.CreateClient();
+        using var usdResponse = await client.GetAsync(
+            "/api/listings/page?currency=USD&priceFrom=20000&priceTo=20000&page=1&pageSize=8", cancellationToken);
+        Assert.Equal(HttpStatusCode.OK, usdResponse.StatusCode);
+        var usdPage = await usdResponse.Content.ReadFromJsonAsync<PublicListingsPageResponse>(cancellationToken);
+        Assert.NotNull(usdPage);
+        Assert.Equal(1, usdPage.TotalCount);
+        Assert.Equal("USD", Assert.Single(usdPage.Items).OriginalCurrencyCode);
+
+        using var eurResponse = await client.GetAsync(
+            "/api/listings/page?currency=EUR&priceFrom=20000&priceTo=20000&page=1&pageSize=8", cancellationToken);
+        Assert.Equal(HttpStatusCode.OK, eurResponse.StatusCode);
+        var eurPage = await eurResponse.Content.ReadFromJsonAsync<PublicListingsPageResponse>(cancellationToken);
+        Assert.NotNull(eurPage);
+        Assert.Equal(1, eurPage.TotalCount);
+        Assert.Equal("EUR", Assert.Single(eurPage.Items).OriginalCurrencyCode);
+    }
+
+    // A currency on its own is a complete filter: it narrows the count and the page slice without
+    // any price bound.
+    [Fact]
+    public async Task GetListingsPage_ShouldFilterByCurrencyBeforeCountAndPaging()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var factory = new ListingsApiFactory();
+        await factory.SeedAsync(MixedCurrencyCatalog(), cancellationToken);
+
+        using var client = factory.CreateClient();
+        using var firstPage = await client.GetAsync("/api/listings/page?currency=EUR&page=1&pageSize=1", cancellationToken);
+        Assert.Equal(HttpStatusCode.OK, firstPage.StatusCode);
+        var first = await firstPage.Content.ReadFromJsonAsync<PublicListingsPageResponse>(cancellationToken);
+        Assert.NotNull(first);
+        Assert.Equal(3, first.TotalCount);
+        Assert.Equal(3, first.TotalPages);
+        Assert.Equal([2], first.Items.Select(listing => listing.Id));
+
+        using var thirdPage = await client.GetAsync("/api/listings/page?currency=EUR&page=3&pageSize=1", cancellationToken);
+        Assert.Equal(HttpStatusCode.OK, thirdPage.StatusCode);
+        var third = await thirdPage.Content.ReadFromJsonAsync<PublicListingsPageResponse>(cancellationToken);
+        Assert.NotNull(third);
+        Assert.Equal(3, third.TotalCount);
+        Assert.Equal([8], third.Items.Select(listing => listing.Id));
+    }
+
+    [Fact]
+    public async Task GetListingsPage_ShouldApplyInclusivePriceBoundsBeforeCountAndPaging()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var factory = new ListingsApiFactory();
+        await factory.SeedAsync(MixedCurrencyCatalog(), cancellationToken);
+
+        using var client = factory.CreateClient();
+        using var firstPage = await client.GetAsync(
+            "/api/listings/page?currency=USD&priceFrom=20000&priceTo=27000&page=1&pageSize=1", cancellationToken);
+        Assert.Equal(HttpStatusCode.OK, firstPage.StatusCode);
+        var first = await firstPage.Content.ReadFromJsonAsync<PublicListingsPageResponse>(cancellationToken);
+        Assert.NotNull(first);
+        Assert.Equal(2, first.TotalCount);
+        Assert.Equal(2, first.TotalPages);
+        Assert.Equal([1], first.Items.Select(listing => listing.Id));
+
+        using var secondPage = await client.GetAsync(
+            "/api/listings/page?currency=USD&priceFrom=20000&priceTo=27000&page=2&pageSize=1", cancellationToken);
+        Assert.Equal(HttpStatusCode.OK, secondPage.StatusCode);
+        var second = await secondPage.Content.ReadFromJsonAsync<PublicListingsPageResponse>(cancellationToken);
+        Assert.NotNull(second);
+        Assert.Equal(2, second.TotalCount);
+        Assert.Equal([7], second.Items.Select(listing => listing.Id));
+    }
+
+    // Each bound is optional on its own, zero is a legal lower bound, and a single listing sitting
+    // exactly on a bound is included.
+    [Theory]
+    [InlineData("priceFrom=0", new[] { 1, 3, 5, 7 })]
+    [InlineData("priceFrom=20000", new[] { 1, 3, 7 })]
+    [InlineData("priceTo=20000", new[] { 1, 5 })]
+    [InlineData("priceFrom=20000.01&priceTo=20000.01", new int[] { })]
+    public async Task GetListingsPage_ShouldSupportOpenAndExactPriceBounds(string priceQuery, int[] expectedIds)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var factory = new ListingsApiFactory();
+        await factory.SeedAsync(MixedCurrencyCatalog(), cancellationToken);
+
+        using var client = factory.CreateClient();
+        using var response = await client.GetAsync(
+            $"/api/listings/page?currency=USD&{priceQuery}&page=1&pageSize=24", cancellationToken);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var page = await response.Content.ReadFromJsonAsync<PublicListingsPageResponse>(cancellationToken);
+
+        Assert.NotNull(page);
+        Assert.Equal(expectedIds, page.Items.Select(listing => listing.Id));
+        Assert.Equal(expectedIds.Length, page.TotalCount);
+    }
+
+    [Fact]
+    public async Task GetListingsPage_ShouldCompareFractionalPriceBoundsAgainstTheStoredAmount()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var factory = new ListingsApiFactory();
+        await factory.SeedAsync(
+        [
+            CreateListing(1, true, "Tesla", "Model 3", price: 19999.99m, originalCurrencyCode: "USD"),
+            CreateListing(2, true, "BMW", "X5", price: 20000m, originalCurrencyCode: "USD"),
+            CreateListing(3, true, "Audi", "Q5", price: 20000.01m, originalCurrencyCode: "USD")
+        ], cancellationToken);
+
+        using var client = factory.CreateClient();
+        using var response = await client.GetAsync(
+            "/api/listings/page?currency=USD&priceFrom=19999.99&priceTo=20000&page=1&pageSize=8", cancellationToken);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var page = await response.Content.ReadFromJsonAsync<PublicListingsPageResponse>(cancellationToken);
+
+        Assert.NotNull(page);
+        Assert.Equal([1, 2], page.Items.Select(listing => listing.Id));
+    }
+
+    [Theory]
+    [InlineData("currency=")]
+    [InlineData("currency=%20%20")]
+    [InlineData("priceFrom=")]
+    [InlineData("priceTo=%20")]
+    [InlineData("currency=&priceFrom=&priceTo=")]
+    public async Task GetListingsPage_ShouldTreatBlankCurrencyAndPriceBoundsAsUnset(string querySuffix)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var factory = new ListingsApiFactory();
+        await factory.SeedAsync(MixedCurrencyCatalog(), cancellationToken);
+
+        using var client = factory.CreateClient();
+        using var response = await client.GetAsync(
+            $"/api/listings/page?{querySuffix}&page=1&pageSize=24", cancellationToken);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var page = await response.Content.ReadFromJsonAsync<PublicListingsPageResponse>(cancellationToken);
+
+        Assert.NotNull(page);
+        Assert.Equal(8, page.TotalCount);
+        Assert.Equal([1, 2, 3, 4, 5, 6, 7, 8], page.Items.Select(listing => listing.Id));
+    }
+
+    // A well-formed currency nobody uses is an empty result, not an error: the code is valid, it
+    // simply matches no published listing.
+    [Fact]
+    public async Task GetListingsPage_ShouldReturnEmptyPageForACurrencyNoListingUses()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var factory = new ListingsApiFactory();
+        await factory.SeedAsync(MixedCurrencyCatalog(), cancellationToken);
+
+        using var client = factory.CreateClient();
+        using var response = await client.GetAsync(
+            "/api/listings/page?currency=JPY&priceFrom=1000&priceTo=9000&page=1&pageSize=8", cancellationToken);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var page = await response.Content.ReadFromJsonAsync<PublicListingsPageResponse>(cancellationToken);
+
+        Assert.NotNull(page);
+        Assert.Empty(page.Items);
+        Assert.Equal(0, page.TotalCount);
+        Assert.Equal(0, page.TotalPages);
+    }
+
+    // A price amount has no meaning outside a currency, so a bound never travels without one.
+    [Theory]
+    [InlineData("priceFrom=1000")]
+    [InlineData("priceTo=1000")]
+    [InlineData("priceFrom=1000&priceTo=2000")]
+    [InlineData("currency=%20%20&priceFrom=1000")]
+    public async Task GetListingsPage_ShouldRejectPriceBoundsWithoutACurrency(string priceQuery)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var factory = new ListingsApiFactory();
+        await factory.SeedAsync(MixedCurrencyCatalog(), cancellationToken);
+
+        using var client = factory.CreateClient();
+        using var response = await client.GetAsync($"/api/listings/page?{priceQuery}&page=1&pageSize=8", cancellationToken);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        using var payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+        Assert.Equal("Invalid listings filters.", payload.RootElement.GetProperty("title").GetString());
+        Assert.Equal(
+            "Query parameter 'currency' is required when 'priceFrom' or 'priceTo' is provided.",
+            payload.RootElement.GetProperty("detail").GetString());
+        Assert.False(string.IsNullOrWhiteSpace(payload.RootElement.GetProperty("traceId").GetString()));
+    }
+
+    // The currency column is char(3), so a request code must have the same shape. A plausible
+    // longer or shorter value is rejected rather than truncated or guessed at.
+    [Theory]
+    [InlineData("currency=EURO")]
+    [InlineData("currency=US")]
+    [InlineData("currency=U")]
+    [InlineData("currency=123")]
+    [InlineData("currency=U$D")]
+    [InlineData("currency=USD,EUR")]
+    [InlineData("currency=%24%24%24")]
+    public async Task GetListingsPage_ShouldRejectMalformedCurrencyWithProblemDetails(string query)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var factory = new ListingsApiFactory();
+        await factory.SeedAsync(MixedCurrencyCatalog(), cancellationToken);
+
+        using var client = factory.CreateClient();
+        using var response = await client.GetAsync($"/api/listings/page?{query}&page=1&pageSize=8", cancellationToken);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        using var payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+        Assert.Equal("Invalid listings filters.", payload.RootElement.GetProperty("title").GetString());
+        Assert.Equal("Query parameter 'currency' must be a 3-letter currency code.", payload.RootElement.GetProperty("detail").GetString());
+        Assert.False(string.IsNullOrWhiteSpace(payload.RootElement.GetProperty("traceId").GetString()));
+    }
+
+    // A negative amount is not a price: the bound is rejected with its own detail instead of being
+    // read as an absolute value.
+    [Theory]
+    [InlineData("priceFrom=-1")]
+    [InlineData("priceTo=-0.01")]
+    public async Task GetListingsPage_ShouldRejectNegativePriceBounds(string priceQuery)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var factory = new ListingsApiFactory();
+        await factory.SeedAsync(MixedCurrencyCatalog(), cancellationToken);
+
+        using var client = factory.CreateClient();
+        using var response = await client.GetAsync(
+            $"/api/listings/page?currency=USD&{priceQuery}&page=1&pageSize=8", cancellationToken);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        using var payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+        Assert.Equal("Invalid price range parameters.", payload.RootElement.GetProperty("title").GetString());
+        Assert.Equal(
+            $"Query parameter '{priceQuery.Split('=')[0]}' must be greater than or equal to 0.",
+            payload.RootElement.GetProperty("detail").GetString());
+        Assert.False(string.IsNullOrWhiteSpace(payload.RootElement.GetProperty("traceId").GetString()));
+    }
+
+    // The persisted column is numeric(12,2): an accepted bound has at most two fractional digits and
+    // at most ten whole digits. Grouping separators, exponent notation, a third decimal, and an
+    // eleventh whole digit are all rejected rather than rounded into the stored shape.
+    [Theory]
+    [InlineData("priceFrom=abc")]
+    [InlineData("priceFrom=1e4")]
+    [InlineData("priceFrom=1,000")]
+    [InlineData("priceFrom=1.000")]
+    [InlineData("priceTo=1000.999")]
+    [InlineData("priceFrom=20000.001")]
+    [InlineData("priceFrom=10000000000")]
+    [InlineData("priceTo=9999999999.999")]
+    [InlineData("priceFrom=99999999999.99")]
+    [InlineData("priceFrom=9999999999.99&priceTo=10000000000")]
+    public async Task GetListingsPage_ShouldRejectMalformedOrOverflowingPriceBounds(string priceQuery)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var factory = new ListingsApiFactory();
+        await factory.SeedAsync(MixedCurrencyCatalog(), cancellationToken);
+
+        using var client = factory.CreateClient();
+        using var response = await client.GetAsync(
+            $"/api/listings/page?currency=USD&{priceQuery}&page=1&pageSize=8", cancellationToken);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        using var payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+        Assert.Equal("Invalid price range parameters.", payload.RootElement.GetProperty("title").GetString());
+        Assert.Contains("9999999999.99", payload.RootElement.GetProperty("detail").GetString());
+        Assert.False(string.IsNullOrWhiteSpace(payload.RootElement.GetProperty("traceId").GetString()));
+    }
+
+    // The upper edge of numeric(12,2) is 9999999999.99: exactly ten whole digits and two fractional
+    // digits. That value must be accepted and must match a listing stored with it, while one more
+    // whole digit must be rejected instead of silently rounding.
+    [Fact]
+    public async Task GetListingsPage_ShouldAcceptAndMatchTheNumericTwelveTwoUpperEdge()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var factory = new ListingsApiFactory();
+        await factory.SeedAsync(
+        [
+            CreateListing(1, true, "Tesla", "Model 3", price: 9999999999.99m, originalCurrencyCode: "USD"),
+            CreateListing(2, true, "BMW", "X5", price: 9999999999.98m, originalCurrencyCode: "USD"),
+            CreateListing(3, true, "Audi", "Q5", price: 100m, originalCurrencyCode: "USD")
+        ], cancellationToken);
+
+        using var client = factory.CreateClient();
+        using var upperEdge = await client.GetAsync(
+            "/api/listings/page?currency=USD&priceFrom=9999999999.99&priceTo=9999999999.99&page=1&pageSize=8",
+            cancellationToken);
+        Assert.Equal(HttpStatusCode.OK, upperEdge.StatusCode);
+        var upperEdgePage = await upperEdge.Content.ReadFromJsonAsync<PublicListingsPageResponse>(cancellationToken);
+        Assert.NotNull(upperEdgePage);
+        Assert.Equal(1, upperEdgePage.TotalCount);
+        Assert.Equal(9999999999.99m, Assert.Single(upperEdgePage.Items).Price);
+
+        using var openUpperBound = await client.GetAsync(
+            "/api/listings/page?currency=USD&priceTo=9999999999.99&page=1&pageSize=8", cancellationToken);
+        Assert.Equal(HttpStatusCode.OK, openUpperBound.StatusCode);
+        var openPage = await openUpperBound.Content.ReadFromJsonAsync<PublicListingsPageResponse>(cancellationToken);
+        Assert.NotNull(openPage);
+        Assert.Equal([1, 2, 3], openPage.Items.Select(listing => listing.Id));
+    }
+
+    [Fact]
+    public async Task GetListingsPage_ShouldRejectOneWholeDigitAboveTheNumericTwelveTwoUpperEdge()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var factory = new ListingsApiFactory();
+        await factory.SeedAsync([CreateListing(1, true, "Tesla", "Model 3", price: 100m)], cancellationToken);
+
+        using var client = factory.CreateClient();
+        using var response = await client.GetAsync(
+            "/api/listings/page?currency=USD&priceFrom=10000000000&priceTo=10000000000.99&page=1&pageSize=8",
+            cancellationToken);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        using var payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+        Assert.Equal("Invalid price range parameters.", payload.RootElement.GetProperty("title").GetString());
+        Assert.Equal(
+            "Query parameter 'priceFrom' must be less than or equal to 9999999999.99.",
+            payload.RootElement.GetProperty("detail").GetString());
+    }
+
+    [Fact]
+    public async Task GetListingsPage_ShouldRejectInvertedPriceBounds()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var factory = new ListingsApiFactory();
+        await factory.SeedAsync(MixedCurrencyCatalog(), cancellationToken);
+
+        using var client = factory.CreateClient();
+        using var response = await client.GetAsync(
+            "/api/listings/page?currency=USD&priceFrom=27000&priceTo=20000&page=1&pageSize=8", cancellationToken);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        using var payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+        Assert.Equal("Invalid price range parameters.", payload.RootElement.GetProperty("title").GetString());
+        Assert.Equal(
+            "Query parameter 'priceFrom' must be less than or equal to 'priceTo'.",
+            payload.RootElement.GetProperty("detail").GetString());
+        Assert.False(string.IsNullOrWhiteSpace(payload.RootElement.GetProperty("traceId").GetString()));
+    }
+
+    [Fact]
+    public async Task GetListingsPage_ShouldComposeCurrencyAndPriceBoundsWithEveryOtherFilterSortAndKeyword()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var factory = new ListingsApiFactory();
+        await factory.SeedAsync(MixedCurrencyCatalog(), cancellationToken);
+
+        using var client = factory.CreateClient();
+        const string filters = "currency=usd&priceFrom=20000&priceTo=35000&yearFrom=2022&yearTo=2023" +
+            "&fuelType=Petrol&transmission=Automatic&bodyType=SUV&sort=year-desc";
+        var expectedOrder = new[] { 3, 7 };
+        for (var pageNumber = 1; pageNumber <= 2; pageNumber++)
+        {
+            using var response = await client.GetAsync(
+                $"/api/listings/page?{filters}&page={pageNumber}&pageSize=1", cancellationToken);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var page = await response.Content.ReadFromJsonAsync<PublicListingsPageResponse>(cancellationToken);
+            Assert.NotNull(page);
+            Assert.Equal(2, page.TotalCount);
+            Assert.Equal(2, page.TotalPages);
+            Assert.Equal(expectedOrder[pageNumber - 1], Assert.Single(page.Items).Id);
+        }
+
+        using var narrowedResponse = await client.GetAsync(
+            $"/api/listings/page?{filters}&location=Odesa%2C%20Ukraine&q=CR-V&page=1&pageSize=8", cancellationToken);
+        Assert.Equal(HttpStatusCode.OK, narrowedResponse.StatusCode);
+        var narrowed = await narrowedResponse.Content.ReadFromJsonAsync<PublicListingsPageResponse>(cancellationToken);
+        Assert.NotNull(narrowed);
+        Assert.Equal(1, narrowed.TotalCount);
+        Assert.Equal([7], narrowed.Items.Select(listing => listing.Id));
+    }
+
+    // Filtering by a source currency never rewrites a card: every returned listing keeps its own
+    // stored amount and code, and nothing is converted or relabelled.
+    [Fact]
+    public async Task GetListingsPage_ShouldKeepEachCardPriceAndCurrencyExactlyAsStored()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var factory = new ListingsApiFactory();
+        await factory.SeedAsync(MixedCurrencyCatalog(), cancellationToken);
+
+        using var client = factory.CreateClient();
+        using var filteredResponse = await client.GetAsync(
+            "/api/listings/page?currency=UAH&priceFrom=1000000&priceTo=2000000&page=1&pageSize=8", cancellationToken);
+        Assert.Equal(HttpStatusCode.OK, filteredResponse.StatusCode);
+        var filtered = await filteredResponse.Content.ReadFromJsonAsync<PublicListingsPageResponse>(cancellationToken);
+        Assert.NotNull(filtered);
+        Assert.Equal(1, filtered.TotalCount);
+        Assert.Equal(1520000m, Assert.Single(filtered.Items).Price);
+        Assert.Equal("UAH", filtered.Items[0].OriginalCurrencyCode);
+
+        using var allResponse = await client.GetAsync("/api/listings/page?page=1&pageSize=24", cancellationToken);
+        Assert.Equal(HttpStatusCode.OK, allResponse.StatusCode);
+        var all = await allResponse.Content.ReadFromJsonAsync<PublicListingsPageResponse>(cancellationToken);
+        Assert.NotNull(all);
+        Assert.Equal(8, all.TotalCount);
+        Assert.Equal(["USD", "EUR", "USD", "UAH", "USD", "EUR", "USD", "EUR"], all.Items.Select(listing => listing.OriginalCurrencyCode));
+        Assert.Equal([20000m, 20000m, 35000m, 1520000m, 5000m, 12000m, 27000m, 24000m], all.Items.Select(listing => listing.Price));
+    }
+
+    // Home and details keep their existing contract: they carry the original currency on the card
+    // but accept no currency or price parameter.
+    [Fact]
+    public async Task GetListings_AndListingDetails_ShouldNotApplyCurrencyOrPriceFilters()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var factory = new ListingsApiFactory();
+        await factory.SeedAsync(MixedCurrencyCatalog(), cancellationToken);
+
+        using var client = factory.CreateClient();
+        using var homeResponse = await client.GetAsync(
+            "/api/listings?currency=EUR&priceFrom=999999&priceTo=1", cancellationToken);
+        Assert.Equal(HttpStatusCode.OK, homeResponse.StatusCode);
+        var homeListings = await homeResponse.Content.ReadFromJsonAsync<List<PublicListingCardResponse>>(cancellationToken);
+        Assert.NotNull(homeListings);
+        Assert.Equal(8, homeListings.Count);
+        Assert.Equal([1, 2, 3, 4, 5, 6, 7, 8], homeListings.Select(listing => listing.Id));
+        Assert.Equal("UAH", homeListings[3].OriginalCurrencyCode);
+        Assert.Equal(1520000m, homeListings[3].Price);
+
+        using var detailResponse = await client.GetAsync(
+            "/api/listings/6?currency=USD&priceFrom=1&priceTo=2", cancellationToken);
+        Assert.Equal(HttpStatusCode.OK, detailResponse.StatusCode);
+        var detail = await detailResponse.Content.ReadFromJsonAsync<PublicListingCardResponse>(cancellationToken);
+        Assert.NotNull(detail);
+        Assert.Equal(12000m, detail.Price);
+        Assert.Equal("EUR", detail.OriginalCurrencyCode);
+    }
+
+    // The Development catalog is the fixture the browser suite runs against, so it must really
+    // carry more than one original currency for the new filter to be exercisable.
+    [Fact]
+    public async Task DevelopmentListingsSeeder_ShouldSeedSeveralOriginalCurrencies()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var options = new DbContextOptionsBuilder<LacunaAutoDbContext>()
+            .UseInMemoryDatabase($"development-seeder-currency-{Guid.NewGuid()}")
+            .Options;
+
+        await using var dbContext = new LacunaAutoDbContext(options);
+
+        await DevelopmentListingsSeeder.SeedAsync(dbContext, cancellationToken);
+
+        var listings = await dbContext.Listings
+            .OrderBy(listing => listing.Id)
+            .ToListAsync(cancellationToken);
+
+        Assert.Equal(8, listings.Count);
+        Assert.Equal(["USD", "EUR", "UAH", "EUR", "UAH", "USD", "USD", "USD"], listings.Select(listing => listing.OriginalCurrencyCode));
+        Assert.True(
+            listings.Select(listing => listing.OriginalCurrencyCode).Distinct().Count() >= 3,
+            "the seeded catalog must cover several original currencies so the currency filter is exercised");
+    }
+
+    // One published catalog shared by the currency and price cases: the same numeric amount appears
+    // in more than one currency, and one listing that would match every price bound is unpublished.
+    private static List<VehicleListing> MixedCurrencyCatalog()
+    {
+        return
+        [
+            CreateListing(1, true, "Tesla", "Model 3", year: 2022, price: 20000m, originalCurrencyCode: "USD", mileage: 10000, fuelType: FuelType.Electric, transmissionType: TransmissionType.Automatic, bodyType: BodyType.Sedan, location: "Kyiv, Ukraine"),
+            CreateListing(2, true, "BMW", "X5", year: 2021, price: 20000m, originalCurrencyCode: "EUR", mileage: 25000, fuelType: FuelType.Petrol, transmissionType: TransmissionType.Automatic, bodyType: BodyType.SUV, location: "Lviv, Ukraine"),
+            CreateListing(3, true, "Audi", "Q5", year: 2023, price: 35000m, originalCurrencyCode: "USD", mileage: 5000, fuelType: FuelType.Petrol, transmissionType: TransmissionType.Automatic, bodyType: BodyType.SUV, location: "Kyiv, Ukraine"),
+            CreateListing(4, true, "Toyota", "RAV4", year: 2023, price: 1520000m, originalCurrencyCode: "UAH", mileage: 8000, fuelType: FuelType.Hybrid, transmissionType: TransmissionType.Automatic, bodyType: BodyType.SUV, location: "Odesa, Ukraine"),
+            CreateListing(5, true, "Ford", "Mustang", year: 2022, price: 5000m, originalCurrencyCode: "USD", mileage: 15000, fuelType: FuelType.Petrol, transmissionType: TransmissionType.Manual, bodyType: BodyType.Coupe, location: "Lviv, Ukraine"),
+            CreateListing(6, true, "Mercedes-Benz", "C-Class", year: 2020, price: 12000m, originalCurrencyCode: "EUR", mileage: 35000, fuelType: FuelType.Petrol, transmissionType: TransmissionType.Automatic, bodyType: BodyType.Sedan, location: "Dnipro, Ukraine"),
+            CreateListing(7, true, "Honda", "CR-V", year: 2023, price: 27000m, originalCurrencyCode: "USD", mileage: 6000, fuelType: FuelType.Petrol, transmissionType: TransmissionType.Automatic, bodyType: BodyType.SUV, location: "Odesa, Ukraine"),
+            CreateListing(8, true, "Volkswagen", "Tiguan", year: 2022, price: 24000m, originalCurrencyCode: "EUR", mileage: 18000, fuelType: FuelType.Diesel, transmissionType: TransmissionType.Automatic, bodyType: BodyType.SUV, location: "Kharkiv, Ukraine"),
+            CreateListing(9, false, "Lada", "Vesta", year: 2023, price: 22000m, originalCurrencyCode: "USD", mileage: 7000, fuelType: FuelType.Petrol, transmissionType: TransmissionType.Manual, bodyType: BodyType.Sedan, location: "Kyiv, Ukraine")
+        ];
+    }
+
     // One published catalog shared by the mileage-ordering cases: three listings tie on 15000 km,
     // and the unpublished 3000 km listing must never appear in the ordering.
     private static List<VehicleListing> MileageSortFixture()

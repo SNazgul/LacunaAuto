@@ -388,6 +388,66 @@
                     }
                 </select>
             </div>
+            @* The currency choices come from the published catalog itself, so the selector offers
+               only currencies that actually appear on published cards. A code is the listing's own
+               source value, never a translated or converted label. *@
+            <div class="currency-filter">
+                <label class="visually-hidden" for="listings-currency-filter">@Localizer["Currency"]</label>
+                <select id="listings-currency-filter"
+                        class="sort-filter-select"
+                        value="@_selectedCurrency"
+                        @onchange="OnCurrencySelectionChanged"
+                        disabled="@_isLoading">
+                    <option value="">@Localizer["AllCurrencies"]</option>
+                    @foreach (var currency in _availableCurrencies)
+                    {
+                        <option value="@currency">@currency</option>
+                    }
+                </select>
+            </div>
+            @* Price bounds belong to the selected source currency: the group is only editable once
+               one currency is applied, so an amount can never be sent without the currency it is a
+               comparison inside of. Typing stays a draft until blur or Enter commits the pair. *@
+            <div class="price-filter" role="group" aria-labelledby="listings-price-heading">
+                <span class="price-filter-heading" id="listings-price-heading">@Localizer["PriceRange"]</span>
+                <div class="price-filter-fields">
+                    <label class="visually-hidden" for="listings-price-from">@Localizer["PriceFrom"]</label>
+                    <input id="listings-price-from"
+                           class="price-filter-input"
+                           type="text"
+                           inputmode="decimal"
+                           autocomplete="off"
+                           placeholder="@PriceRangePlaceholder()"
+                           aria-describedby="@PriceErrorDescriptionId()"
+                           aria-invalid="@ToAriaBoolean(_priceRangeError is not null)"
+                           value="@_priceFromDraft"
+                           @oninput="OnPriceFromInput"
+                           @onblur="OnPriceBoundBlurAsync"
+                           @onkeydown="OnPriceBoundKeyDownAsync"
+                           disabled="@PriceInputsDisabledValue()" />
+
+                    <span class="price-filter-separator" aria-hidden="true">–</span>
+
+                    <label class="visually-hidden" for="listings-price-to">@Localizer["PriceTo"]</label>
+                    <input id="listings-price-to"
+                           class="price-filter-input"
+                           type="text"
+                           inputmode="decimal"
+                           autocomplete="off"
+                           placeholder="@PriceRangePlaceholder()"
+                           aria-describedby="@PriceErrorDescriptionId()"
+                           aria-invalid="@ToAriaBoolean(_priceRangeError is not null)"
+                           value="@_priceToDraft"
+                           @oninput="OnPriceToInput"
+                           @onblur="OnPriceBoundBlurAsync"
+                           @onkeydown="OnPriceBoundKeyDownAsync"
+                           disabled="@PriceInputsDisabledValue()" />
+                </div>
+                @if (_priceRangeError is not null)
+                {
+                    <p id="listings-price-error" class="price-filter-error" role="alert">@_priceRangeError</p>
+                }
+            </div>
             @if (_hasMakeOptionsError)
             {
                 <div class="make-options-error" role="alert">
@@ -420,6 +480,22 @@
             @if (_locationOptionsLoaded && !_isLoadingLocations && !_hasLocationOptionsError && _availableLocations.Count == 0)
             {
                 <div class="location-options-status" role="status">@Localizer["NoLocationsAvailable"]</div>
+            }
+
+            @if (_isLoadingCurrencies)
+            {
+                <div class="currency-options-status" role="status">@Localizer["Loading"]</div>
+            }
+            @if (_hasCurrencyOptionsError)
+            {
+                <div class="currency-options-error" role="alert">
+                    <span>@Localizer["ErrorLoadingCurrencies"]</span>
+                    <button type="button" @onclick="RetryCurrencyOptionsAsync" disabled="@_isLoadingCurrencies">@Localizer["TryAgain"]</button>
+                </div>
+            }
+            @if (_currenciesLoaded && !_isLoadingCurrencies && !_hasCurrencyOptionsError && _availableCurrencies.Count == 0)
+            {
+                <div class="currency-options-status" role="status">@Localizer["NoCurrenciesAvailable"]</div>
             }
 
             @if (_isFilterPanelOpen)
@@ -528,6 +604,12 @@
     private const string _sortMileageDesc = "mileage-desc";
     private const int _defaultPage = 1;
     private const int _pageSize = 8;
+
+    // The accepted amount shape mirrors the persisted numeric(12,2) column, so a draft that the
+    // screen accepts is exactly an amount the API can compare without rounding it.
+    private const decimal _minPriceAmount = 0m;
+    private const decimal _maxPriceAmount = 9999999999.99m;
+    private const int _maxPriceFractionalDigits = 2;
     private const string _filterPanelSelector = "#listings-filter-panel";
     private const string _filterTriggerSelector = ".filter-trigger";
     private const string _wideLayoutMediaQuery = "(min-width: 1024px)";
@@ -535,19 +617,25 @@
     private readonly List<string> _availableMakes = [];
     private readonly List<string> _availableModels = [];
     private readonly List<string> _availableLocations = [];
+    private readonly List<string> _availableCurrencies = [];
     private readonly CancellationTokenSource _lifetime = new();
     private CancellationTokenSource? _activeRequest;
     private CancellationTokenSource? _activeModelOptionsRequest;
     private CancellationTokenSource? _activeLocationOptionsRequest;
+    private CancellationTokenSource? _activeCurrencyOptionsRequest;
     private bool _isLoading = true;
     private bool _hasError;
     private bool _hasMakeOptionsError;
     private bool _hasModelOptionsError;
     private bool _hasLocationOptionsError;
+    private bool _hasCurrencyOptionsError;
     private bool _isLoadingModels;
     private bool _isLoadingLocations;
+    private bool _isLoadingCurrencies;
     private bool _locationOptionsLoaded;
     private bool _locationOptionsPrimed;
+    private bool _currenciesLoaded;
+    private bool _currenciesPrimed;
     private string _selectedMake = string.Empty;
     private string _selectedModel = string.Empty;
     private string _selectedLocation = string.Empty;
@@ -572,6 +660,12 @@
     private int? _mileageFrom;
     private int? _mileageTo;
     private string? _mileageRangeError;
+    private string _selectedCurrency = string.Empty;
+    private string _priceFromDraft = string.Empty;
+    private string _priceToDraft = string.Empty;
+    private decimal? _priceFrom;
+    private decimal? _priceTo;
+    private string? _priceRangeError;
     private bool _isMakeOptionsOpen;
     private bool _isModelOptionsOpen;
     private bool _isLocationOptionsOpen;
@@ -584,6 +678,7 @@
     private int _loadVersion;
     private int _modelOptionsVersion;
     private int _locationOptionsVersion;
+    private int _currencyOptionsVersion;
     private bool _focusResultsOnNextRender;
     private bool _isFilterPanelOpen;
     private bool _filterPanelOpenPending;
@@ -678,6 +773,11 @@
             _ = LoadLocationOptionsAsync();
         }
 
+        if (!_currenciesPrimed && !_isLoadingCurrencies)
+        {
+            _ = LoadCurrencyOptionsAsync();
+        }
+
         try
         {
             var selectedMake = SelectedMakeOrNull();
@@ -700,6 +800,9 @@
                 selectedLocation,
                 selectedKeyword,
                 SelectedBodyTypeOrNull(),
+                SelectedCurrencyOrNull(),
+                _priceFrom,
+                _priceTo,
                 request.Token);
 
             if (!IsCurrentRequest(requestVersion, request))
@@ -913,6 +1016,71 @@
         await LoadLocationOptionsAsync();
     }
 
+    // Currency options describe the published catalog, not the current page filters, so they are
+    // read once and reused across page, sort, and filter changes: choosing make, year, or a
+    // location never narrows the currency list. A dedicated cancellation source plus a version
+    // stamp discards a stale options response the same way the location options do.
+    private async Task LoadCurrencyOptionsAsync()
+    {
+        var request = StartNewCurrencyOptionsRequest();
+        var requestVersion = ++_currencyOptionsVersion;
+        _currenciesPrimed = true;
+        _isLoadingCurrencies = true;
+        _hasCurrencyOptionsError = false;
+        _availableCurrencies.Clear();
+
+        try
+        {
+            var currencies = await BrowsingApi.GetListingCurrenciesAsync(request.Token);
+            if (!IsCurrentCurrencyOptionsRequest(requestVersion, request))
+            {
+                return;
+            }
+
+            _availableCurrencies.AddRange(currencies);
+            _currenciesLoaded = true;
+            _hasCurrencyOptionsError = false;
+        }
+        catch (OperationCanceledException) when (request.IsCancellationRequested || _lifetime.IsCancellationRequested)
+        {
+        }
+        catch (Exception exception) when (exception is HttpRequestException or System.Text.Json.JsonException or OperationCanceledException)
+        {
+            if (IsCurrentCurrencyOptionsRequest(requestVersion, request))
+            {
+                _currenciesLoaded = false;
+                _hasCurrencyOptionsError = true;
+            }
+        }
+        finally
+        {
+            var shouldRefresh = IsCurrentCurrencyOptionsRequest(requestVersion, request);
+            if (IsCurrentCurrencyOptionsRequest(requestVersion, request))
+            {
+                _isLoadingCurrencies = false;
+            }
+
+            if (ReferenceEquals(_activeCurrencyOptionsRequest, request))
+            {
+                _activeCurrencyOptionsRequest = null;
+            }
+
+            request.Dispose();
+
+            if (shouldRefresh)
+            {
+                await InvokeAsync(StateHasChanged);
+            }
+        }
+    }
+
+    // Retrying the currency options re-reads only the options route: the applied filters, the
+    // applied page, and the results already on screen stay exactly as they are.
+    private async Task RetryCurrencyOptionsAsync()
+    {
+        await LoadCurrencyOptionsAsync();
+    }
+
     public void Dispose()
     {
         _filterPanelInterop?.Dispose();
@@ -923,6 +1091,8 @@
         _activeModelOptionsRequest?.Dispose();
         _activeLocationOptionsRequest?.Cancel();
         _activeLocationOptionsRequest?.Dispose();
+        _activeCurrencyOptionsRequest?.Cancel();
+        _activeCurrencyOptionsRequest?.Dispose();
         _lifetime.Cancel();
         _lifetime.Dispose();
     }
@@ -1355,8 +1525,8 @@
         }
     }
 
-    // The panel's primary action commits the whole pending range set: it applies the year and mileage
-    // bounds together in one listings request, and only when every draft in the set parses. A rejected
+    // The panel's primary action commits the whole pending range set: it applies the year, mileage
+    // and price bounds together in one listings request, and only when every draft in the set parses. A rejected
     // draft keeps the panel open beside its own localized error and leaves the last applied results,
     // filters, sort, and page untouched, so Show results never sends half of a range. Drafts a blur or
     // Enter already applied are recognised as unchanged, so the click adds no request.
@@ -1365,18 +1535,24 @@
         var yearResult = ValidateYearRange();
         var mileageIsValid = TryParseMileageRangeDraft(out var mileageFrom, out var mileageTo, out var mileageError);
         _mileageRangeError = mileageError;
-        if (!yearResult.IsValid || !mileageIsValid)
+        var priceIsValid = TryParsePriceRangeDraft(out var priceFrom, out var priceTo, out var priceError);
+        _priceRangeError = priceError;
+        if (!yearResult.IsValid || !mileageIsValid || !priceIsValid)
         {
             return false;
         }
 
         _mileageFromDraft = mileageFrom?.ToString(CultureInfo.InvariantCulture) ?? string.Empty;
         _mileageToDraft = mileageTo?.ToString(CultureInfo.InvariantCulture) ?? string.Empty;
+        _priceFromDraft = FormatPriceAmount(priceFrom);
+        _priceToDraft = FormatPriceAmount(priceTo);
 
         var rangesChanged = yearResult.YearFrom != _appliedYearFrom ||
             yearResult.YearTo != _appliedYearTo ||
             mileageFrom != _mileageFrom ||
-            mileageTo != _mileageTo;
+            mileageTo != _mileageTo ||
+            priceFrom != _priceFrom ||
+            priceTo != _priceTo;
         if (!rangesChanged)
         {
             return true;
@@ -1386,6 +1562,8 @@
         _appliedYearTo = yearResult.YearTo;
         _mileageFrom = mileageFrom;
         _mileageTo = mileageTo;
+        _priceFrom = priceFrom;
+        _priceTo = priceTo;
         _currentPage = _defaultPage;
         await LoadAsync();
         return true;
@@ -1595,6 +1773,214 @@
         await LoadAsync();
     }
 
+    // The currency selector behaves like body type: one change is one applied filter and one
+    // listings request, every other applied filter and the sort stay as they are, and the result
+    // set restarts on page 1. Clearing it also drops the applied price bounds and their drafts,
+    // because an amount only means something inside the currency it was entered for. Switching to
+    // another currency keeps the amounts applied: they are re-compared inside the new currency.
+    private async Task OnCurrencySelectionChanged(ChangeEventArgs args)
+    {
+        var nextCurrency = args.Value?.ToString() ?? string.Empty;
+        var currencyChanged = !string.Equals(_selectedCurrency, nextCurrency, StringComparison.Ordinal);
+        _selectedCurrency = nextCurrency;
+
+        if (string.IsNullOrWhiteSpace(_selectedCurrency))
+        {
+            ClearAppliedPriceRange();
+        }
+
+        if (!currencyChanged)
+        {
+            return;
+        }
+
+        _currentPage = _defaultPage;
+        await LoadAsync();
+    }
+
+    private void OnPriceFromInput(ChangeEventArgs args)
+    {
+        _priceFromDraft = args.Value?.ToString() ?? string.Empty;
+        UpdatePriceRangeValidationError();
+    }
+
+    private void OnPriceToInput(ChangeEventArgs args)
+    {
+        _priceToDraft = args.Value?.ToString() ?? string.Empty;
+        UpdatePriceRangeValidationError();
+    }
+
+    private Task OnPriceBoundBlurAsync(FocusEventArgs args)
+    {
+        return CommitPriceRangeAsync();
+    }
+
+    private async Task OnPriceBoundKeyDownAsync(KeyboardEventArgs args)
+    {
+        if (args.Key == "Enter")
+        {
+            await CommitPriceRangeAsync();
+            return;
+        }
+
+        if (args.Key == "Escape")
+        {
+            // The first Escape restores the price drafts to the applied bounds; a second one
+            // (nothing left to restore) is left to the panel handler so it can close the panel.
+            _controlConsumedEscape = HasPendingPriceDraft();
+            RestorePriceDraftsToApplied();
+            UpdatePriceRangeValidationError();
+        }
+    }
+
+    // Blur or Enter commits the price pair on its own: a rejected draft shows the price error,
+    // issues no request, and leaves the applied filters, results, sort, and page untouched.
+    private async Task<bool> CommitPriceRangeAsync()
+    {
+        var priceIsValid = TryParsePriceRangeDraft(out var priceFrom, out var priceTo, out var priceError);
+        _priceRangeError = priceError;
+        if (!priceIsValid)
+        {
+            return false;
+        }
+
+        _priceFromDraft = FormatPriceAmount(priceFrom);
+        _priceToDraft = FormatPriceAmount(priceTo);
+
+        var priceChanged = priceFrom != _priceFrom || priceTo != _priceTo;
+        if (!priceChanged)
+        {
+            return true;
+        }
+
+        _priceFrom = priceFrom;
+        _priceTo = priceTo;
+        _currentPage = _defaultPage;
+        await LoadAsync();
+        return true;
+    }
+
+    private void UpdatePriceRangeValidationError()
+    {
+        _ = TryParsePriceRangeDraft(out _, out _, out var validationError);
+        _priceRangeError = validationError;
+    }
+
+    private bool TryParsePriceRangeDraft(out decimal? priceFrom, out decimal? priceTo, out string? validationError)
+    {
+        priceFrom = null;
+        priceTo = null;
+        validationError = null;
+
+        if (!TryParsePriceBoundDraft(_priceFromDraft, out var parsedFrom) ||
+            !TryParsePriceBoundDraft(_priceToDraft, out var parsedTo))
+        {
+            validationError = Localizer["InvalidPriceRange"].Value;
+            return false;
+        }
+
+        if (parsedFrom is not null && parsedTo is not null && parsedFrom > parsedTo)
+        {
+            validationError = Localizer["InvertedPriceRange"].Value;
+            return false;
+        }
+
+        priceFrom = parsedFrom;
+        priceTo = parsedTo;
+        return true;
+    }
+
+    // The draft must round-trip the exact amount the API will compare: a negative amount, a
+    // non-numeric or grouped value, exponent notation, more than two fractional digits, or an
+    // amount above the persisted numeric(12,2) range is rejected instead of rounded.
+    private static bool TryParsePriceBoundDraft(string? draft, out decimal? price)
+    {
+        price = null;
+        if (string.IsNullOrWhiteSpace(draft))
+        {
+            return true;
+        }
+
+        var candidatePrice = draft.Trim();
+        if (!decimal.TryParse(
+                candidatePrice,
+                NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint,
+                CultureInfo.InvariantCulture,
+                out var parsedPrice))
+        {
+            return false;
+        }
+
+        if (parsedPrice < _minPriceAmount || parsedPrice > _maxPriceAmount)
+        {
+            return false;
+        }
+
+        var separatorIndex = candidatePrice.IndexOf('.', StringComparison.Ordinal);
+        if (separatorIndex >= 0 && candidatePrice.Length - separatorIndex - 1 > _maxPriceFractionalDigits)
+        {
+            return false;
+        }
+
+        price = parsedPrice;
+        return true;
+    }
+
+    private static string FormatPriceAmount(decimal? price)
+    {
+        return price?.ToString(CultureInfo.InvariantCulture) ?? string.Empty;
+    }
+
+    private void RestorePriceDraftsToApplied()
+    {
+        _priceFromDraft = FormatPriceAmount(_priceFrom);
+        _priceToDraft = FormatPriceAmount(_priceTo);
+    }
+
+    // True when a price draft differs from the applied bounds or is currently rejected, so Escape
+    // has a real draft to restore before it may close the filter panel.
+    private bool HasPendingPriceDraft()
+    {
+        return _priceRangeError is not null ||
+            _priceFromDraft != FormatPriceAmount(_priceFrom) ||
+            _priceToDraft != FormatPriceAmount(_priceTo);
+    }
+
+    // Removing the currency also removes the amounts that were only comparable inside it, drafts
+    // included, so the control row and the chip row always describe the same state.
+    private void ClearAppliedPriceRange()
+    {
+        _priceFrom = null;
+        _priceTo = null;
+        _priceFromDraft = string.Empty;
+        _priceToDraft = string.Empty;
+        _priceRangeError = null;
+    }
+
+    // The price group is editable only while a source currency is applied: an amount without the
+    // currency it is compared inside of is not a valid request at all.
+    private bool HasAppliedCurrency()
+    {
+        return SelectedCurrencyOrNull() is not null;
+    }
+
+    private bool PriceInputsDisabledValue()
+    {
+        return _isLoading || !HasAppliedCurrency();
+    }
+
+    // The placeholder names the currency the amount belongs to, so the field is self-describing
+    // in every UI language without translating a catalog currency code.
+    private string PriceRangePlaceholder()
+    {
+        return SelectedCurrencyOrNull() ?? string.Empty;
+    }
+
+    private string? PriceErrorDescriptionId()
+    {
+        return _priceRangeError is null ? null : "listings-price-error";
+    }
+
     // Chips mirror the filters that are actually part of the applied request. A combobox or range
     // draft that was never applied never produces a chip, an unapplied bound has no chip, and the
     // sort selection is never a chip. Make/model/location values are stored catalog data and are
@@ -1683,6 +2069,30 @@
                 AppliedFilterKind.BodyType,
                 Localizer["BodyType"].Value,
                 Localizer[$"BodyType_{_selectedBodyType}"].Value));
+        }
+
+        // A currency chip shows the catalog code verbatim, and a price chip shows the applied amount
+        // exactly as it was entered: the card prices themselves never change.
+        var selectedCurrency = SelectedCurrencyOrNull();
+        if (selectedCurrency is not null)
+        {
+            chips.Add(new AppliedFilterChip(AppliedFilterKind.Currency, Localizer["Currency"].Value, selectedCurrency));
+        }
+
+        if (_priceFrom is not null)
+        {
+            chips.Add(new AppliedFilterChip(
+                AppliedFilterKind.PriceFrom,
+                Localizer["ChipPriceFrom"].Value,
+                FormatPriceAmount(_priceFrom)));
+        }
+
+        if (_priceTo is not null)
+        {
+            chips.Add(new AppliedFilterChip(
+                AppliedFilterKind.PriceTo,
+                Localizer["ChipPriceTo"].Value,
+                FormatPriceAmount(_priceTo)));
         }
 
         return chips;
@@ -1809,6 +2219,40 @@
                 _selectedBodyType = string.Empty;
                 break;
 
+            // Removing the currency chip removes the amounts that only had a meaning inside it,
+            // exactly as the selector does when it is cleared.
+            case AppliedFilterKind.Currency:
+                if (SelectedCurrencyOrNull() is null)
+                {
+                    return;
+                }
+
+                _selectedCurrency = string.Empty;
+                ClearAppliedPriceRange();
+                break;
+
+            case AppliedFilterKind.PriceFrom:
+                if (_priceFrom is null)
+                {
+                    return;
+                }
+
+                _priceFrom = null;
+                _priceFromDraft = string.Empty;
+                UpdatePriceRangeValidationError();
+                break;
+
+            case AppliedFilterKind.PriceTo:
+                if (_priceTo is null)
+                {
+                    return;
+                }
+
+                _priceTo = null;
+                _priceToDraft = string.Empty;
+                UpdatePriceRangeValidationError();
+                break;
+
             default:
                 return;
         }
@@ -1844,6 +2288,8 @@
         _selectedFuelType = string.Empty;
         _selectedTransmission = string.Empty;
         _selectedBodyType = string.Empty;
+        _selectedCurrency = string.Empty;
+        ClearAppliedPriceRange();
         _currentPage = _defaultPage;
 
         if (!hadAppliedFilters)
@@ -1922,6 +2368,14 @@
         return _activeLocationOptionsRequest;
     }
 
+    private CancellationTokenSource StartNewCurrencyOptionsRequest()
+    {
+        _activeCurrencyOptionsRequest?.Cancel();
+        _activeCurrencyOptionsRequest?.Dispose();
+        _activeCurrencyOptionsRequest = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        return _activeCurrencyOptionsRequest;
+    }
+
     private bool IsCurrentRequest(int requestVersion, CancellationTokenSource request)
     {
         return requestVersion == _loadVersion &&
@@ -1941,6 +2395,13 @@
     {
         return requestVersion == _locationOptionsVersion &&
             ReferenceEquals(_activeLocationOptionsRequest, request) &&
+            !request.IsCancellationRequested;
+    }
+
+    private bool IsCurrentCurrencyOptionsRequest(int requestVersion, CancellationTokenSource request)
+    {
+        return requestVersion == _currencyOptionsVersion &&
+            ReferenceEquals(_activeCurrencyOptionsRequest, request) &&
             !request.IsCancellationRequested;
     }
 
@@ -1967,6 +2428,13 @@
     private string? SelectedBodyTypeOrNull()
     {
         return string.IsNullOrWhiteSpace(_selectedBodyType) ? null : _selectedBodyType.Trim();
+    }
+
+    // The applied currency is the catalog's own code, so it is trimmed but never case-folded: the
+    // API compares it case-insensitively against the stored value it came from.
+    private string? SelectedCurrencyOrNull()
+    {
+        return string.IsNullOrWhiteSpace(_selectedCurrency) ? null : _selectedCurrency.Trim();
     }
 
     private string? SelectedSortOrNull()
@@ -2413,6 +2881,9 @@
         FuelType,
         Transmission,
         BodyType,
+        Currency,
+        PriceFrom,
+        PriceTo,
     }
 
     private sealed record AppliedFilterChip(AppliedFilterKind Kind, string KindLabel, string ValueText);
