@@ -15,7 +15,7 @@ public sealed class ListingsClientTests
         {
           "id": 8, "make": "Tesla", "model": "Model 3", "trimOrVariant": "Long Range",
           "year": 2023, "price": 45000, "originalCurrencyCode": "USD", "mileage": 12000,
-          "fuelType": "Electric", "transmission": "Automatic", "location": "Kyiv, Ukraine",
+          "fuelType": "Electric", "transmission": "Automatic", "bodyType": "Sedan", "location": "Kyiv, Ukraine",
           "imageUrl": "/images/vehicles/tesla-model-3.svg", "isNew": true
         }
         """;
@@ -41,6 +41,7 @@ public sealed class ListingsClientTests
         Assert.Equal(12000, listing.Mileage);
         Assert.Equal(FuelType.Electric, listing.FuelType);
         Assert.Equal(TransmissionType.Automatic, listing.Transmission);
+        Assert.Equal(BodyType.Sedan, listing.BodyType);
         Assert.Equal("Kyiv, Ukraine", listing.Location);
         Assert.Equal("/images/vehicles/tesla-model-3.svg", listing.ImageUrl);
         Assert.True(listing.IsNew);
@@ -668,6 +669,130 @@ public sealed class ListingsClientTests
         Assert.Contains("page=2&pageSize=1", queries[1]);
     }
 
+    // Body type travels like the other enum filters: trimmed, encoded, forwarded verbatim even when
+    // the value is not a defined choice, and kept on every requested page.
+    [Fact]
+    public async Task GetListingsPage_ShouldForwardBodyTypeWithEveryOtherFilter()
+    {
+        using var http = CreateHttpClient(request =>
+        {
+            Assert.Equal("/api/listings/page", request.RequestUri!.AbsolutePath);
+            Assert.Equal("?make=Tesla&model=Model%203&yearFrom=2022&yearTo=2023&sort=year-desc&fuelType=Electric&transmission=Automatic&bodyType=SUV&page=2&pageSize=1&mileageFrom=10000&mileageTo=15000&location=Kyiv%2C%20Ukraine&q=Auto%25_%20Group", request.RequestUri.Query);
+            return JsonResponse("""{"items":[],"page":2,"pageSize":1,"totalCount":2,"totalPages":2}""");
+        });
+
+        var page = await new ListingsClient(http).GetListingsPageAsync(
+            "Tesla", "Model 3", "year-desc", 2022, 2023, "Electric", "Automatic", 2, 1, 10000, 15000,
+            "Kyiv, Ukraine", "Auto%_ Group", "SUV", TestContext.Current.CancellationToken);
+        Assert.Equal(2, page.TotalCount);
+    }
+
+    [Theory]
+    [InlineData("SUV", "?bodyType=SUV&page=1&pageSize=8")]
+    [InlineData("  SUV  ", "?bodyType=SUV&page=1&pageSize=8")]
+    [InlineData("suv", "?bodyType=suv&page=1&pageSize=8")]
+    [InlineData("SUV, Sedan", "?bodyType=SUV%2C%20Sedan&page=1&pageSize=8")]
+    public async Task GetListingsPage_ShouldTrimAndEncodeTheBodyTypeQuery(string bodyType, string expectedQuery)
+    {
+        using var http = CreateHttpClient(request =>
+        {
+            Assert.Equal("/api/listings/page", request.RequestUri!.AbsolutePath);
+            Assert.Equal(expectedQuery, request.RequestUri.Query);
+            return JsonResponse("""{"items":[],"page":1,"pageSize":8,"totalCount":0,"totalPages":0}""");
+        });
+
+        var page = await new ListingsClient(http).GetListingsPageAsync(
+            null, null, null, null, null, null, null, 1, 8, null, null, null, null, bodyType,
+            TestContext.Current.CancellationToken);
+        Assert.Empty(page.Items);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task GetListingsPage_ShouldOmitBlankBodyTypeQuery(string bodyType)
+    {
+        using var http = CreateHttpClient(request =>
+        {
+            Assert.Equal("/api/listings/page", request.RequestUri!.AbsolutePath);
+            Assert.Equal("?make=Tesla&sort=year-desc&page=2&pageSize=8", request.RequestUri.Query);
+            return JsonResponse("""{"items":[],"page":2,"pageSize":8,"totalCount":0,"totalPages":0}""");
+        });
+
+        var page = await new ListingsClient(http).GetListingsPageAsync(
+            "Tesla", null, "year-desc", null, null, null, null, 2, 8, null, null, null, null, bodyType,
+            TestContext.Current.CancellationToken);
+        Assert.Empty(page.Items);
+    }
+
+    [Fact]
+    public async Task GetListingsPage_WithoutBodyTypeOverload_ShouldNotAppendBodyTypeQuery()
+    {
+        using var http = CreateHttpClient(request =>
+        {
+            Assert.Equal("/api/listings/page", request.RequestUri!.AbsolutePath);
+            Assert.Equal("?page=1&pageSize=8&location=Kyiv%2C%20Ukraine&q=Auto%25_Group", request.RequestUri.Query);
+            return JsonResponse("""{"items":[],"page":1,"pageSize":8,"totalCount":0,"totalPages":0}""");
+        });
+
+        var page = await new ListingsClient(http).GetListingsPageAsync(
+            null, null, null, null, null, null, null, 1, 8, null, null, "Kyiv, Ukraine", "Auto%_Group",
+            TestContext.Current.CancellationToken);
+        Assert.Empty(page.Items);
+    }
+
+    [Fact]
+    public async Task GetListingsPage_ShouldKeepBodyTypeOnEveryRequestedPage()
+    {
+        var queries = new List<string>();
+        using var http = CreateHttpClient(request =>
+        {
+            queries.Add(request.RequestUri!.Query);
+            return JsonResponse($$"""
+                {
+                  "items": [{{_cardJson}}],
+                  "page": {{queries.Count}},
+                  "pageSize": 1,
+                  "totalCount": 2,
+                  "totalPages": 2
+                }
+                """);
+        });
+        var service = new ListingsClient(http);
+
+        for (var pageNumber = 1; pageNumber <= 2; pageNumber++)
+        {
+            var page = await service.GetListingsPageAsync(
+                null, null, "year-asc", 2022, 2024, null, null, pageNumber, 1, null, null, "Kyiv, Ukraine", "Auto%_Group", "SUV",
+                TestContext.Current.CancellationToken);
+            Assert.Equal(8, Assert.Single(page.Items).Id);
+        }
+
+        Assert.Equal(2, queries.Count);
+        Assert.All(queries, query => Assert.Contains("bodyType=SUV", query));
+        Assert.Contains("page=1&pageSize=1", queries[0]);
+        Assert.Contains("page=2&pageSize=1", queries[1]);
+    }
+
+    [Fact]
+    public async Task GetListingsPage_ShouldSurfaceBadRequestFromProxyWhenBodyTypeIsRejected()
+    {
+        using var http = CreateHttpClient(request =>
+        {
+            Assert.Equal("?bodyType=Bowling&page=1&pageSize=8", request.RequestUri!.Query);
+            return new HttpResponseMessage(HttpStatusCode.BadRequest)
+            {
+                Content = new StringContent("""{"title":"Invalid listings filters.","traceId":"trace"}""", Encoding.UTF8, "application/problem+json")
+            };
+        });
+
+        var exception = await Assert.ThrowsAsync<HttpRequestException>(() =>
+            new ListingsClient(http).GetListingsPageAsync(
+                null, null, null, null, null, null, null, 1, 8, null, null, null, null, "Bowling",
+                TestContext.Current.CancellationToken));
+        Assert.Equal(HttpStatusCode.BadRequest, exception.StatusCode);
+    }
+
     [Fact]
     public async Task GetListingModels_ShouldRequestMakeScopedRouteAndNormalizeDistinctValues()
     {
@@ -815,6 +940,7 @@ public sealed class ListingsClientTests
     [Theory]
     [InlineData("fuelType")]
     [InlineData("transmission")]
+    [InlineData("bodyType")]
     public async Task GetListings_ShouldRejectUnsupportedEnumValues(string field)
     {
         var card = JsonNode.Parse(_cardJson)!.AsObject();
@@ -856,7 +982,7 @@ public sealed class ListingsClientTests
     public async Task GetListing_ShouldPreserveNullableFields()
     {
         var card = JsonNode.Parse(_cardJson)!.AsObject();
-        foreach (var field in new[] { "trimOrVariant", "fuelType", "transmission", "location", "imageUrl" })
+        foreach (var field in new[] { "trimOrVariant", "fuelType", "transmission", "bodyType", "location", "imageUrl" })
         {
             card[field] = null;
         }
@@ -867,6 +993,7 @@ public sealed class ListingsClientTests
         Assert.Null(listing.TrimOrVariant);
         Assert.Null(listing.FuelType);
         Assert.Null(listing.Transmission);
+        Assert.Null(listing.BodyType);
         Assert.Null(listing.Location);
         Assert.Null(listing.ImageUrl);
     }

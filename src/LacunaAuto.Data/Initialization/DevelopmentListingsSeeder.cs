@@ -52,6 +52,7 @@ public static class DevelopmentListingsSeeder
         target.Mileage = source.Mileage;
         target.FuelType = source.FuelType;
         target.Transmission = source.Transmission;
+        target.BodyType = source.BodyType;
         target.Location = source.Location;
         target.ImageUrl = source.ImageUrl;
         target.IsNew = source.IsNew;
@@ -74,6 +75,7 @@ public static class DevelopmentListingsSeeder
                 Mileage = 12000,
                 FuelType = FuelType.Electric,
                 Transmission = TransmissionType.Automatic,
+                BodyType = BodyType.Sedan,
                 Location = "Kyiv, Ukraine",
                 ImageUrl = "/images/vehicles/tesla-model-3.svg",
                 IsNew = true,
@@ -91,6 +93,7 @@ public static class DevelopmentListingsSeeder
                 Mileage = 25000,
                 FuelType = FuelType.Petrol,
                 Transmission = TransmissionType.Automatic,
+                BodyType = BodyType.SUV,
                 Location = "Lviv, Ukraine",
                 ImageUrl = "/images/vehicles/bmw-x5.svg",
                 IsNew = false,
@@ -108,6 +111,7 @@ public static class DevelopmentListingsSeeder
                 Mileage = 8000,
                 FuelType = FuelType.Hybrid,
                 Transmission = TransmissionType.Automatic,
+                BodyType = BodyType.SUV,
                 Location = "Odesa, Ukraine",
                 ImageUrl = "/images/vehicles/toyota-rav4.svg",
                 IsNew = true,
@@ -125,6 +129,7 @@ public static class DevelopmentListingsSeeder
                 Mileage = 35000,
                 FuelType = FuelType.Petrol,
                 Transmission = TransmissionType.Automatic,
+                BodyType = BodyType.Sedan,
                 Location = "Dnipro, Ukraine",
                 ImageUrl = "/images/vehicles/mercedes-c-class.svg",
                 IsNew = false,
@@ -142,6 +147,7 @@ public static class DevelopmentListingsSeeder
                 Mileage = 18000,
                 FuelType = FuelType.Diesel,
                 Transmission = TransmissionType.Automatic,
+                BodyType = BodyType.SUV,
                 Location = "Kharkiv, Ukraine",
                 ImageUrl = "/images/vehicles/vw-tiguan.svg",
                 IsNew = false,
@@ -159,6 +165,7 @@ public static class DevelopmentListingsSeeder
                 Mileage = 5000,
                 FuelType = FuelType.Petrol,
                 Transmission = TransmissionType.Automatic,
+                BodyType = BodyType.SUV,
                 Location = "Kyiv, Ukraine",
                 ImageUrl = "/images/vehicles/audi-q5.svg",
                 IsNew = true,
@@ -176,6 +183,7 @@ public static class DevelopmentListingsSeeder
                 Mileage = 15000,
                 FuelType = FuelType.Petrol,
                 Transmission = TransmissionType.Manual,
+                BodyType = BodyType.Coupe,
                 Location = "Lviv, Ukraine",
                 ImageUrl = "/images/vehicles/ford-mustang.svg",
                 IsNew = false,
@@ -193,6 +201,7 @@ public static class DevelopmentListingsSeeder
                 Mileage = 6000,
                 FuelType = FuelType.Petrol,
                 Transmission = TransmissionType.Automatic,
+                BodyType = BodyType.SUV,
                 Location = "Odesa, Ukraine",
                 ImageUrl = "/images/vehicles/honda-crv.svg",
                 IsNew = true,

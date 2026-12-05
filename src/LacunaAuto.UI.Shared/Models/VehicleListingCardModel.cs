@@ -21,6 +21,7 @@ public sealed class VehicleListingCardModel
     public required int Mileage { get; init; }
     public FuelType? FuelType { get; init; }
     public TransmissionType? Transmission { get; init; }
+    public BodyType? BodyType { get; init; }
     public string? Location { get; init; }
     public string? ImageUrl { get; init; }
     public bool IsNew { get; init; }

@@ -108,10 +108,32 @@ public sealed class ListingsClient(HttpClient httpClient)
         string? query,
         CancellationToken cancellationToken)
     {
+        return await GetListingsPageAsync(
+            make, model, sort, yearFrom, yearTo, fuelType, transmission, page, pageSize,
+            mileageFrom, mileageTo, location, query, bodyType: null, cancellationToken);
+    }
+
+    public async Task<PagedVehicleListingsModel> GetListingsPageAsync(
+        string? make,
+        string? model,
+        string? sort,
+        int? yearFrom,
+        int? yearTo,
+        string? fuelType,
+        string? transmission,
+        int page,
+        int pageSize,
+        int? mileageFrom,
+        int? mileageTo,
+        string? location,
+        string? query,
+        string? bodyType,
+        CancellationToken cancellationToken)
+    {
         ValidatePagination(page, pageSize);
         ValidateMileageBound(mileageFrom, nameof(mileageFrom));
         ValidateMileageBound(mileageTo, nameof(mileageTo));
-        var route = BuildListingsPageRoute(make, model, sort, yearFrom, yearTo, fuelType, transmission, page, pageSize, mileageFrom, mileageTo, location, query);
+        var route = BuildListingsPageRoute(make, model, sort, yearFrom, yearTo, fuelType, transmission, bodyType, page, pageSize, mileageFrom, mileageTo, location, query);
         return await _httpClient.GetFromJsonAsync<PagedVehicleListingsModel>(route, _jsonOptions, cancellationToken)
             ?? throw new JsonException("The paged listings response was empty.");
     }
@@ -228,6 +250,7 @@ public sealed class ListingsClient(HttpClient httpClient)
         int? yearTo,
         string? fuelType,
         string? transmission,
+        string? bodyType,
         int page,
         int pageSize,
         int? mileageFrom,
@@ -235,7 +258,7 @@ public sealed class ListingsClient(HttpClient httpClient)
         string? location,
         string? query)
     {
-        var queryValues = new List<string>(13);
+        var queryValues = new List<string>(14);
 
         if (!string.IsNullOrWhiteSpace(make))
         {
@@ -271,6 +294,13 @@ public sealed class ListingsClient(HttpClient httpClient)
         if (!string.IsNullOrWhiteSpace(transmission))
         {
             queryValues.Add($"transmission={Uri.EscapeDataString(transmission.Trim())}");
+        }
+
+        // Body type is an enum filter like fuel and transmission: the value travels unchanged so
+        // the API keeps one validation point and its 400 ProblemDetails reaches the caller.
+        if (!string.IsNullOrWhiteSpace(bodyType))
+        {
+            queryValues.Add($"bodyType={Uri.EscapeDataString(bodyType.Trim())}");
         }
 
         queryValues.Add($"page={page}");

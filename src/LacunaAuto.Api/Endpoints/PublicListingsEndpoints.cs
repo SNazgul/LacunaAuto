@@ -54,7 +54,7 @@ public static class PublicListingsEndpoints
             .AllowAnonymous()
             .WithName("GetListingsPage")
             .WithSummary("Gets one published listings page for public browsing.")
-            .WithDescription("Returns paged published listings. Applies optional make, model, inclusive year and mileage bounds, fuel type, transmission, exact case-insensitive location filters, and an optional free-text keyword that must appear as a case-insensitive literal substring in make, model, trim/variant, or location, before counting and paging. Optional `sort` supports `year-desc`, `year-asc`, `mileage-asc`, and `mileage-desc`; every direction uses listing ID ascending as the tie-breaker and runs after filtering and before paging.")
+            .WithDescription("Returns paged published listings. Applies optional make, model, inclusive year and mileage bounds, fuel type, transmission, body type, exact case-insensitive location filters, and an optional free-text keyword that must appear as a case-insensitive literal substring in make, model, trim/variant, or location, before counting and paging. Optional `sort` supports `year-desc`, `year-asc`, `mileage-asc`, and `mileage-desc`; every direction uses listing ID ascending as the tie-breaker and runs after filtering and before paging.")
             .Produces<PublicListingsPageDto>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status500InternalServerError);
@@ -205,6 +205,7 @@ public static class PublicListingsEndpoints
         string? sort,
         string? fuelType,
         string? transmission,
+        string? bodyType,
         string? location,
         string? page,
         string? pageSize,
@@ -245,6 +246,11 @@ public static class PublicListingsEndpoints
             return CreateInvalidFilterProblem(context, "Invalid listings filters.", "Query parameter 'transmission' is unsupported.");
         }
 
+        if (!TryParseOptionalEnum(bodyType, out BodyType? normalizedBodyType))
+        {
+            return CreateInvalidFilterProblem(context, "Invalid listings filters.", "Query parameter 'bodyType' is unsupported.");
+        }
+
         if (!TryParseMileageBound(mileageFrom, "mileageFrom", out var normalizedMileageFrom, out var mileageParseError) ||
             !TryParseMileageBound(mileageTo, "mileageTo", out var normalizedMileageTo, out mileageParseError))
         {
@@ -283,6 +289,11 @@ public static class PublicListingsEndpoints
         if (normalizedTransmission.HasValue)
         {
             filteredListingsQuery = filteredListingsQuery.Where(listing => listing.Transmission == normalizedTransmission.Value);
+        }
+
+        if (normalizedBodyType.HasValue)
+        {
+            filteredListingsQuery = filteredListingsQuery.Where(listing => listing.BodyType == normalizedBodyType.Value);
         }
 
         if (normalizedKeyword is not null)
@@ -750,6 +761,7 @@ public static class PublicListingsEndpoints
                     Mileage = listing.Mileage,
                     FuelType = listing.FuelType,
                     Transmission = listing.Transmission,
+                    BodyType = listing.BodyType,
                     Location = listing.Location,
                     ImageUrl = listing.ImageUrl,
                     IsNew = listing.IsNew
@@ -770,6 +782,7 @@ public static class PublicListingsEndpoints
             Mileage = listing.Mileage,
             FuelType = listing.FuelType?.ToString(),
             Transmission = listing.Transmission?.ToString(),
+            BodyType = listing.BodyType?.ToString(),
             Location = listing.Location,
             ImageUrl = listing.ImageUrl,
             IsNew = listing.IsNew
@@ -797,6 +810,8 @@ public static class PublicListingsEndpoints
         public FuelType? FuelType { get; init; }
 
         public TransmissionType? Transmission { get; init; }
+
+        public BodyType? BodyType { get; init; }
 
         public string? Location { get; init; }
 

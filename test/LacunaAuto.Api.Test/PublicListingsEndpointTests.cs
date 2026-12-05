@@ -821,6 +821,233 @@ public sealed class PublicListingsEndpointTests
         Assert.False(string.IsNullOrWhiteSpace(payload.RootElement.GetProperty("traceId").GetString()));
     }
 
+    // Body type is optional catalog data: a row that predates the column stays valid and readable,
+    // and a body filter narrows only published rows before the count and the page slice.
+    [Fact]
+    public async Task GetListingsPage_ShouldFilterByBodyTypeBeforeCountAndPaging()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var factory = new ListingsApiFactory();
+        await factory.SeedAsync(
+        [
+            CreateListing(1, true, "Tesla", "Model 3", bodyType: BodyType.Sedan),
+            CreateListing(2, true, "Tesla", "Model 3", bodyType: BodyType.SUV),
+            CreateListing(3, true, "Tesla", "Model 3", bodyType: BodyType.Hatchback),
+            CreateListing(4, true, "Tesla", "Model 3", bodyType: BodyType.SUV),
+            CreateListing(5, true, "Tesla", "Model 3", bodyType: BodyType.SUV),
+            CreateListing(6, true, "Tesla", "Model 3", bodyType: null),
+            CreateListing(7, false, "Tesla", "Model 3", bodyType: BodyType.SUV)
+        ], cancellationToken);
+
+        using var client = factory.CreateClient();
+        using var firstPage = await client.GetAsync("/api/listings/page?bodyType=SUV&page=1&pageSize=2", cancellationToken);
+        Assert.Equal(HttpStatusCode.OK, firstPage.StatusCode);
+        var first = await firstPage.Content.ReadFromJsonAsync<PublicListingsPageResponse>(cancellationToken);
+        Assert.NotNull(first);
+        Assert.Equal(3, first.TotalCount);
+        Assert.Equal(2, first.TotalPages);
+        Assert.Equal([2, 4], first.Items.Select(listing => listing.Id));
+
+        using var secondPage = await client.GetAsync("/api/listings/page?bodyType=SUV&page=2&pageSize=2", cancellationToken);
+        Assert.Equal(HttpStatusCode.OK, secondPage.StatusCode);
+        var second = await secondPage.Content.ReadFromJsonAsync<PublicListingsPageResponse>(cancellationToken);
+        Assert.NotNull(second);
+        Assert.Equal(3, second.TotalCount);
+        Assert.Equal(2, second.TotalPages);
+        Assert.Equal([5], second.Items.Select(listing => listing.Id));
+    }
+
+    // A published row with no body type is still part of every unfiltered request and is only
+    // excluded once a body type is asked for, which is what keeps pre-migration rows usable.
+    [Fact]
+    public async Task GetListingsPage_ShouldKeepBodyTypeLessListingsUntilABodyTypeIsRequested()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var factory = new ListingsApiFactory();
+        await factory.SeedAsync(
+        [
+            CreateListing(1, true, "Tesla", "Model 3", bodyType: null),
+            CreateListing(2, true, "Tesla", "Model 3", bodyType: BodyType.SUV)
+        ], cancellationToken);
+
+        using var client = factory.CreateClient();
+        using var unfiltered = await client.GetAsync("/api/listings/page?page=1&pageSize=8", cancellationToken);
+        Assert.Equal(HttpStatusCode.OK, unfiltered.StatusCode);
+        var unfilteredPage = await unfiltered.Content.ReadFromJsonAsync<PublicListingsPageResponse>(cancellationToken);
+        Assert.NotNull(unfilteredPage);
+        Assert.Equal(2, unfilteredPage.TotalCount);
+        Assert.Equal([1, 2], unfilteredPage.Items.Select(listing => listing.Id));
+        Assert.Null(unfilteredPage.Items[0].BodyType);
+        Assert.Equal("SUV", unfilteredPage.Items[1].BodyType);
+
+        using var filtered = await client.GetAsync("/api/listings/page?bodyType=SUV&page=1&pageSize=8", cancellationToken);
+        Assert.Equal(HttpStatusCode.OK, filtered.StatusCode);
+        var filteredPage = await filtered.Content.ReadFromJsonAsync<PublicListingsPageResponse>(cancellationToken);
+        Assert.NotNull(filteredPage);
+        Assert.Equal(1, filteredPage.TotalCount);
+        Assert.Equal(2, Assert.Single(filteredPage.Items).Id);
+    }
+
+    [Theory]
+    [InlineData("bodyType=")]
+    [InlineData("bodyType=%20%20")]
+    public async Task GetListingsPage_ShouldTreatBlankBodyTypeAsUnset(string querySuffix)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var factory = new ListingsApiFactory();
+        await factory.SeedAsync(
+        [
+            CreateListing(1, true, "Tesla", "Model 3", bodyType: null),
+            CreateListing(2, true, "Tesla", "Model 3", bodyType: BodyType.Coupe)
+        ], cancellationToken);
+
+        using var client = factory.CreateClient();
+        using var response = await client.GetAsync($"/api/listings/page?{querySuffix}&page=1&pageSize=8", cancellationToken);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var page = await response.Content.ReadFromJsonAsync<PublicListingsPageResponse>(cancellationToken);
+        Assert.NotNull(page);
+        Assert.Equal(2, page.TotalCount);
+        Assert.Equal([1, 2], page.Items.Select(listing => listing.Id));
+    }
+
+    // The stored label, a trimmed value, and any letter case all resolve to the same choice.
+    [Theory]
+    [InlineData("bodyType=SUV")]
+    [InlineData("bodyType=suv")]
+    [InlineData("bodyType=Suv")]
+    [InlineData("bodyType=%20sUV%20")]
+    public async Task GetListingsPage_ShouldMatchBodyTypeCaseInsensitivelyAfterTrimming(string query)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var factory = new ListingsApiFactory();
+        await factory.SeedAsync(
+        [
+            CreateListing(1, true, "Tesla", "Model 3", bodyType: BodyType.SUV),
+            CreateListing(2, true, "Tesla", "Model 3", bodyType: BodyType.Sedan)
+        ], cancellationToken);
+
+        using var client = factory.CreateClient();
+        using var response = await client.GetAsync($"/api/listings/page?{query}&page=1&pageSize=8", cancellationToken);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var page = await response.Content.ReadFromJsonAsync<PublicListingsPageResponse>(cancellationToken);
+        Assert.NotNull(page);
+        Assert.Equal(1, page.TotalCount);
+        Assert.Equal("SUV", Assert.Single(page.Items).BodyType);
+    }
+
+    // A body type is a closed enum: a plausible-looking or numeric value must be rejected instead
+    // of silently matching nothing or casting onto an undefined member.
+    [Theory]
+    [InlineData("bodyType=Bowling")]
+    [InlineData("bodyType=Hatch")]
+    [InlineData("bodyType=SUVs")]
+    [InlineData("bodyType=0")]
+    [InlineData("bodyType=7")]
+    [InlineData("bodyType=SUV,Pickup")]
+    public async Task GetListingsPage_ShouldRejectUnsupportedBodyTypeWithProblemDetails(string query)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var factory = new ListingsApiFactory();
+        await factory.SeedAsync(
+        [
+            CreateListing(1, true, "Tesla", "Model 3", bodyType: BodyType.SUV)
+        ], cancellationToken);
+
+        using var client = factory.CreateClient();
+        using var response = await client.GetAsync($"/api/listings/page?{query}&page=1&pageSize=8", cancellationToken);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        using var payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+        Assert.Equal("Invalid listings filters.", payload.RootElement.GetProperty("title").GetString());
+        Assert.False(string.IsNullOrWhiteSpace(payload.RootElement.GetProperty("traceId").GetString()));
+    }
+
+    [Fact]
+    public async Task GetListingsPage_ShouldComposeBodyTypeWithEveryOtherFilterSortAndKeywordBeforeCountAndPaging()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var factory = new ListingsApiFactory();
+        await factory.SeedAsync(
+        [
+            // CreateListing defaults to Petrol, so the rows that must survive the fuel filter are
+            // marked Electric explicitly; id 11 stays Petrol as the fuel exclusion case.
+            CreateListing(1, true, "Tesla", "Model 3", year: 2022, mileage: 12000, fuelType: FuelType.Electric, bodyType: BodyType.Sedan),
+            CreateListing(2, true, "Tesla", "Model 3", year: 2023, mileage: 12000, fuelType: FuelType.Electric, bodyType: BodyType.SUV),
+            CreateListing(3, true, "Tesla", "Model 3", year: 2023, mileage: 12000, fuelType: FuelType.Electric, bodyType: BodyType.Wagon),
+            CreateListing(4, true, "Tesla", "Model 3", year: 2023, mileage: 12000, fuelType: FuelType.Electric, bodyType: null),
+            CreateListing(5, false, "Tesla", "Model 3", year: 2023, mileage: 12000, fuelType: FuelType.Electric, bodyType: BodyType.SUV),
+            CreateListing(6, true, "Tesla", "Model 3", trimOrVariant: "Base Sport", year: 2024, mileage: 11000, fuelType: FuelType.Electric, bodyType: BodyType.SUV),
+            CreateListing(7, true, "Tesla", "Model Y", year: 2023, mileage: 12000, fuelType: FuelType.Electric, bodyType: BodyType.SUV),
+            CreateListing(8, true, "BMW", "X5", year: 2023, mileage: 12000, fuelType: FuelType.Electric, bodyType: BodyType.SUV),
+            CreateListing(9, true, "Tesla", "Model 3", year: 2019, mileage: 12000, fuelType: FuelType.Electric, bodyType: BodyType.SUV),
+            CreateListing(10, true, "Tesla", "Model 3", year: 2023, mileage: 40000, fuelType: FuelType.Electric, bodyType: BodyType.SUV),
+            CreateListing(11, true, "Tesla", "Model 3", year: 2023, mileage: 12000, fuelType: FuelType.Petrol, bodyType: BodyType.SUV),
+            CreateListing(12, true, "Tesla", "Model 3", year: 2023, mileage: 12000, fuelType: FuelType.Electric, transmissionType: TransmissionType.Manual, bodyType: BodyType.SUV),
+            CreateListing(13, true, "Tesla", "Model 3", year: 2023, mileage: 12000, fuelType: FuelType.Electric, location: "Lviv, Ukraine", bodyType: BodyType.SUV),
+            CreateListing(14, true, "Tesla", "Model 3", trimOrVariant: "Long Range", year: 2023, mileage: 12000, fuelType: FuelType.Electric, bodyType: BodyType.SUV)
+        ], cancellationToken);
+
+        using var client = factory.CreateClient();
+        const string filters = "make=tesla&model=model%203&yearFrom=2022&yearTo=2024" +
+            "&mileageFrom=10000&mileageTo=15000&fuelType=eLeCtRiC&transmission=aUtOmAtIc" +
+            "&bodyType=sUv&location=kyiv%2C%20ukraine&q=base&sort=year-desc";
+
+        using var firstPage = await client.GetAsync($"/api/listings/page?{filters}&page=1&pageSize=1", cancellationToken);
+        Assert.Equal(HttpStatusCode.OK, firstPage.StatusCode);
+        var first = await firstPage.Content.ReadFromJsonAsync<PublicListingsPageResponse>(cancellationToken);
+        Assert.NotNull(first);
+        Assert.Equal(2, first.TotalCount);
+        Assert.Equal(2, first.TotalPages);
+        Assert.Equal(6, Assert.Single(first.Items).Id);
+
+        using var secondPage = await client.GetAsync($"/api/listings/page?{filters}&page=2&pageSize=1", cancellationToken);
+        Assert.Equal(HttpStatusCode.OK, secondPage.StatusCode);
+        var second = await secondPage.Content.ReadFromJsonAsync<PublicListingsPageResponse>(cancellationToken);
+        Assert.NotNull(second);
+        Assert.Equal(2, second.TotalCount);
+        Assert.Equal(2, second.TotalPages);
+        Assert.Equal(2, Assert.Single(second.Items).Id);
+
+        // The keyword still narrows the already body-filtered set: only the "Long Range" SUV is left.
+        using var keywordPage = await client.GetAsync(
+            $"/api/listings/page?bodyType=SUV&q=long%20range&page=1&pageSize=8", cancellationToken);
+        Assert.Equal(HttpStatusCode.OK, keywordPage.StatusCode);
+        var keyword = await keywordPage.Content.ReadFromJsonAsync<PublicListingsPageResponse>(cancellationToken);
+        Assert.NotNull(keyword);
+        Assert.Equal(1, keyword.TotalCount);
+        Assert.Equal(14, Assert.Single(keyword.Items).Id);
+    }
+
+    // Home and Details keep their own unfiltered contract; only the paged route accepts the filter.
+    [Fact]
+    public async Task GetListings_AndListingDetails_ShouldCarryBodyTypeWithoutAcceptingABodyFilter()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var factory = new ListingsApiFactory();
+        await factory.SeedAsync(
+        [
+            CreateListing(1, true, "Tesla", "Model 3", bodyType: BodyType.SUV),
+            CreateListing(2, true, "Tesla", "Model 3", bodyType: BodyType.Sedan),
+            CreateListing(3, false, "Tesla", "Model 3", bodyType: BodyType.SUV)
+        ], cancellationToken);
+
+        using var client = factory.CreateClient();
+        using var homeResponse = await client.GetAsync("/api/listings?bodyType=SUV", cancellationToken);
+        Assert.Equal(HttpStatusCode.OK, homeResponse.StatusCode);
+        var homeListings = await homeResponse.Content.ReadFromJsonAsync<List<PublicListingCardResponse>>(cancellationToken);
+        Assert.NotNull(homeListings);
+        Assert.Equal([1, 2], homeListings.Select(listing => listing.Id));
+        Assert.Equal(["SUV", "Sedan"], homeListings.Select(listing => listing.BodyType));
+
+        using var detailResponse = await client.GetAsync("/api/listings/1", cancellationToken);
+        Assert.Equal(HttpStatusCode.OK, detailResponse.StatusCode);
+        using var detail = JsonDocument.Parse(await detailResponse.Content.ReadAsStringAsync(cancellationToken));
+        Assert.Equal("SUV", detail.RootElement.GetProperty("bodyType").GetString());
+    }
+
     [Fact]
     public async Task GetListingsPage_ShouldReturnEmptyItemsAndFilteredTotalsWhenPageExceedsLastPage()
     {
@@ -2067,6 +2294,7 @@ public sealed class PublicListingsEndpointTests
         Assert.Contains("\"trimOrVariant\":null", payload);
         Assert.Contains("\"fuelType\":null", payload);
         Assert.Contains("\"transmission\":null", payload);
+        Assert.Contains("\"bodyType\":null", payload);
         Assert.Contains("\"location\":null", payload);
         Assert.Contains("\"imageUrl\":null", payload);
 
@@ -2082,6 +2310,7 @@ public sealed class PublicListingsEndpointTests
         Assert.Null(listing.TrimOrVariant);
         Assert.Null(listing.FuelType);
         Assert.Null(listing.Transmission);
+        Assert.Null(listing.BodyType);
         Assert.Null(listing.Location);
         Assert.Null(listing.ImageUrl);
     }
@@ -2105,6 +2334,36 @@ public sealed class PublicListingsEndpointTests
 
         Assert.Equal(8, listings.Count);
         Assert.Equal([1, 2, 3, 4, 5, 6, 7, 8], listings.Select(listing => listing.Id));
+    }
+
+    // The Development catalog carries a body type on every fixture and spreads them over more than
+    // one choice, so the new filter is exercisable without inventing data.
+    [Fact]
+    public async Task DevelopmentListingsSeeder_ShouldSeedBodyTypesAcrossSeveralChoices()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var options = new DbContextOptionsBuilder<LacunaAutoDbContext>()
+            .UseInMemoryDatabase($"development-seeder-body-type-{Guid.NewGuid()}")
+            .Options;
+
+        await using var dbContext = new LacunaAutoDbContext(options);
+
+        await DevelopmentListingsSeeder.SeedAsync(dbContext, cancellationToken);
+
+        var listings = await dbContext.Listings
+            .OrderBy(listing => listing.Id)
+            .ToListAsync(cancellationToken);
+
+        Assert.Equal(8, listings.Count);
+        Assert.Equal(
+            [
+                BodyType.Sedan, BodyType.SUV, BodyType.SUV, BodyType.Sedan,
+                BodyType.SUV, BodyType.SUV, BodyType.Coupe, BodyType.SUV
+            ],
+            listings.Select(listing => listing.BodyType!.Value));
+        Assert.True(
+            listings.Select(listing => listing.BodyType).Distinct().Count() >= 3,
+            "the seeded catalog must cover several body types so the filter is exercised");
     }
 
     // One published catalog shared by the mileage-ordering cases: three listings tie on 15000 km,
@@ -2138,7 +2397,8 @@ public sealed class PublicListingsEndpointTests
         TransmissionType? transmissionType = TransmissionType.Automatic,
         string? location = "Kyiv, Ukraine",
         string? imageUrl = "/images/vehicles/default.svg",
-        bool isNew = false)
+        bool isNew = false,
+        BodyType? bodyType = null)
     {
         return new VehicleListing
         {
@@ -2152,6 +2412,7 @@ public sealed class PublicListingsEndpointTests
             Mileage = mileage,
             FuelType = fuelType,
             Transmission = transmissionType,
+            BodyType = bodyType,
             Location = location,
             ImageUrl = imageUrl,
             IsNew = isNew,
@@ -2180,6 +2441,8 @@ public sealed class PublicListingsEndpointTests
         public string? FuelType { get; init; }
 
         public string? Transmission { get; init; }
+
+        public string? BodyType { get; init; }
 
         public string? Location { get; init; }
 

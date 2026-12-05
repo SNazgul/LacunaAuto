@@ -169,6 +169,33 @@
   <data name="TransmissionType_Manual" xml:space="preserve">
     <value>Manual</value>
   </data>
+  <data name="BodyType" xml:space="preserve">
+    <value>Body type</value>
+  </data>
+  <data name="AllBodyTypes" xml:space="preserve">
+    <value>All body types</value>
+  </data>
+  <data name="BodyType_Sedan" xml:space="preserve">
+    <value>Sedan</value>
+  </data>
+  <data name="BodyType_Hatchback" xml:space="preserve">
+    <value>Hatchback</value>
+  </data>
+  <data name="BodyType_Wagon" xml:space="preserve">
+    <value>Wagon</value>
+  </data>
+  <data name="BodyType_SUV" xml:space="preserve">
+    <value>SUV</value>
+  </data>
+  <data name="BodyType_Coupe" xml:space="preserve">
+    <value>Coupe</value>
+  </data>
+  <data name="BodyType_Van" xml:space="preserve">
+    <value>Van</value>
+  </data>
+  <data name="BodyType_Pickup" xml:space="preserve">
+    <value>Pickup</value>
+  </data>
   <data name="JustAdded" xml:space="preserve">
     <value>Just Added</value>
   </data>

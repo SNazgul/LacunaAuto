@@ -30,6 +30,11 @@ namespace LacunaAuto.Data.Persistence.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
+                    b.Property<string>("BodyType")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("body_type");
+
                     b.Property<string>("FuelType")
                         .HasMaxLength(16)
                         .HasColumnType("character varying(16)")

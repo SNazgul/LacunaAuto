@@ -393,7 +393,8 @@
 .year-filter,
 .mileage-filter,
 .fuel-filter,
-.transmission-filter {
+.transmission-filter,
+.body-type-filter {
     min-width: 0;
     width: 100%;
 }
