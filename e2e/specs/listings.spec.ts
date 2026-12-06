@@ -3,6 +3,8 @@ import {
   gotoApp,
   ensurePreferences,
   seedPreferences,
+  waitForAppReady,
+  trackMainFrameDocumentRequests,
   DEFAULT_PREFERENCES,
   normalizeSpaces,
   pollLoadedImages,
@@ -489,6 +491,15 @@ const chipTexts = (page: Page): Locator => page.locator(".filter-chip-text");
 const chipRemoveButton = (page: Page, accessibleName: string): Locator =>
   page.getByRole("button", { name: accessibleName, exact: true });
 const lastQuery = (queries: string[]): URLSearchParams => new URLSearchParams(queries.at(-1) ?? "");
+
+// The applied state as the address bar holds it: the listings path plus its query, read the same
+// way the screen writes it, so a restored link can be compared with the request it produced.
+const appliedUrlParams = (page: Page): Record<string, string> =>
+  Object.fromEntries(new URL(page.url()).searchParams);
+const appliedUrlPathAndQuery = (page: Page): string => {
+  const url = new URL(page.url());
+  return `${url.pathname}${url.search}`;
+};
 
 // A chip renders its localized kind label and the applied value in two spans, so chip text is
 // compared with the separator normalized instead of depending on how the markup splits them.
@@ -2503,7 +2514,7 @@ test.describe("Listings screen", () => {
     await page.getByRole("button", { name: "Next" }).click();
     await expect(page.locator(".pagination-indicator")).toHaveText("Page 2 of 2");
 
-    const initialUrl = page.url();
+    const documentRequests = trackMainFrameDocumentRequests(page);
     await openFilterPanel(page);
     await page.locator("#listings-fuel-filter").selectOption("Electric");
     await expect(page.locator(".pagination-indicator")).toHaveText("Page 1 of 1");
@@ -2521,7 +2532,11 @@ test.describe("Listings screen", () => {
     await page.locator("#listings-transmission-filter").selectOption("");
     await expect(page.locator(".listing-card")).toHaveCount(8);
     await expect(page.locator(".pagination-indicator")).toHaveText("Page 1 of 2");
-    expect(page.url()).toBe(initialUrl);
+    expect(new URL(page.url()).pathname, "filter changes stay on the listings route").toBe("/listings");
+    expect(appliedUrlParams(page), "the URL keeps exactly the filters that stay applied").toEqual({
+      make: "Tesla", model: "Model 3", sort: "year-desc",
+    });
+    expect(documentRequests, "no filter change reloads the app").toEqual([]);
     await expect(page.locator("#listings-make-filter")).toHaveValue("Tesla");
     await expect(page.locator("#listings-model-filter")).toHaveValue("Model 3");
     await expect(page.locator("#listings-sort-filter")).toHaveValue("year-desc");
@@ -2548,7 +2563,11 @@ test.describe("Listings screen", () => {
     await expect(page.locator("#listings-make-filter")).toHaveValue("Tesla");
     await expect(page.locator("#listings-model-filter")).toHaveValue("Model 3");
     await closeFilterPanelIfOpen(page);
-    expect(page.url()).toBe(initialUrl);
+    expect(appliedUrlParams(page), "the URL carries every applied filter and nothing else").toEqual({
+      make: "Tesla", model: "Model 3", sort: "year-desc", yearFrom: "2025", yearTo: "2026",
+      mileageFrom: "5000", mileageTo: "5500", fuelType: "Electric", transmission: "Manual",
+    });
+    expect(documentRequests, "the whole composed browse stayed in one app session").toEqual([]);
   });
 
   test("location selector reads its own options route and typing narrows suggestions without a listings request", async ({ page }) => {
@@ -3220,7 +3239,12 @@ test.describe("Listings screen", () => {
     await page.getByRole("button", { name: "Next" }).click();
     await expect(page.locator(".pagination-indicator")).toHaveText("Page 2 of 2");
     const requestsBeforeRemoval = requestedQueries.length;
-    const initialUrl = page.url();
+    const documentRequests = trackMainFrameDocumentRequests(page);
+    expect(appliedUrlParams(page), "a page change adds only the page").toEqual({
+      make: "Tesla", model: "Model 3", location: "Kyiv, Ukraine", sort: "year-desc",
+      yearFrom: "2003", yearTo: "2032", mileageFrom: "5000", mileageTo: "20000",
+      fuelType: "Electric", transmission: "Automatic", page: "2",
+    });
 
     await chipRemoveButton(page, "Remove Mileage to (km) filter: 20000").click();
     await expect(page.locator(".result-count")).toHaveText("13 results");
@@ -3276,7 +3300,12 @@ test.describe("Listings screen", () => {
       "Transmission: Automatic",
     ]);
     await expect(page.locator("#listings-sort-filter")).toHaveValue("year-desc");
-    expect(page.url(), "chip removal stays on the listings route").toBe(initialUrl);
+    expect(new URL(page.url()).pathname, "chip removal stays on the listings route").toBe("/listings");
+    expect(appliedUrlParams(page), "the URL keeps exactly the filters that stay applied").toEqual({
+      make: "Tesla", model: "Model 3", yearFrom: "2003", mileageFrom: "5000",
+      transmission: "Automatic", sort: "year-desc",
+    });
+    expect(documentRequests, "no chip removal reloads the app").toEqual([]);
   });
 
   test("the make chip also removes the model chip and control, while the model chip leaves make applied", async ({ page }) => {
@@ -4719,6 +4748,18 @@ const commitPriceBound = async (page: Page, bound: "from" | "to", value: string)
   await input.press("Enter");
 };
 
+// A currency and one lower bound together, through the layout the current width uses: both controls
+// are already reachable in the desktop sidebar, while at mobile widths they are committed inside one
+// open panel - the bound through Enter, the panel through its own primary action.
+const selectCurrencyAndPriceBound = async (page: Page, currency: string, priceFrom: string): Promise<void> => {
+  const isModal = await openFilterPanelWhenModal(page);
+  await currencyFilter(page).selectOption(currency);
+  await commitPriceBound(page, "from", priceFrom);
+  if (isModal) {
+    await closeFilterPanelWithResults(page);
+  }
+};
+
 test.describe("Listings source-currency price filter", () => {
   test("the currency selector offers only the currencies the published catalog uses and applying one adds no price parameter", async ({ page }) => {
     const allListings = createCurrencyPriceFixture();
@@ -5081,5 +5122,438 @@ test.describe("Listings source-currency price filter", () => {
         await expectChipTexts(page, [], `${locale.label} chip row clears at ${width}px`);
       }
     }
+  });
+});
+
+// --- Applied-state URL contract ---------------------------------------------------------------
+// 40 listings arranged so the combined filters used here cut the catalog by known amounts:
+// bodyType=SUV keeps the 20 even ids, adding EUR keeps the 10 of them from id 22 up, and adding
+// priceFrom=22000 keeps the 9 even ids from id 24 up - two result pages with one card on the
+// second. Unfiltered the fixture spans five pages, and make=Tesla alone spans three, so a page
+// beyond the catalog is easy to ask for.
+const createUrlStateFixture = (): ListingCard[] =>
+  Array.from({ length: 40 }, (_, index): ListingCard => {
+    const id = index + 1;
+    return {
+      id,
+      make: id % 2 === 0 ? "Tesla" : "BMW",
+      model: id % 2 === 0 ? "Model 3" : "X5",
+      trimOrVariant: "Base",
+      year: 2005 + id,
+      price: 10000 + id * 500,
+      originalCurrencyCode: id <= 20 ? "USD" : "EUR",
+      mileage: id * 1000,
+      fuelType: id % 3 === 0 ? "Diesel" : "Petrol",
+      transmission: id % 4 === 0 ? "Manual" : "Automatic",
+      bodyType: id % 2 === 0 ? "SUV" : "Sedan",
+      location: id % 11 === 0 ? "Lviv, Ukraine" : "Kyiv, Ukraine",
+      imageUrl: null,
+      isNew: false,
+    };
+  });
+
+// The detail screen reads /api/listings/{id}, which the paged mock does not answer. A numeric
+// pattern is used instead of "**/api/listings/*" because that would also swallow the paged route
+// and the options routes.
+const mockListingDetailRoutes = async (page: Page, listings: ListingCard[]): Promise<void> => {
+  await page.route(/\/api\/listings\/\d+$/, async route => {
+    const requestedId = Number(new URL(route.request().url()).pathname.split("/").at(-1));
+    const listing = listings.find(item => item.id === requestedId);
+    if (!listing) {
+      await route.fulfill({ status: 404, contentType: "application/problem+json", json: { title: "Listing not found." } });
+      return;
+    }
+
+    await route.fulfill({ json: listing });
+  });
+};
+
+// A URL write happens inside the listings request cycle, so the address bar is polled instead of
+// read once right after a click.
+const expectAppliedUrl = async (page: Page, expected: string, message: string): Promise<void> => {
+  await expect.poll(() => appliedUrlPathAndQuery(page), { message, timeout: 15_000 }).toBe(expected);
+};
+
+const expectCardInView = async (page: Page, selector: string, message: string): Promise<void> => {
+  await expect.poll(async () => {
+    const box = await page.locator(selector).boundingBox();
+    const viewport = page.viewportSize();
+    if (box === null || viewport === null) {
+      return false;
+    }
+
+    return box.y >= 0 && box.y < viewport.height;
+  }, { message, timeout: 15_000 }).toBe(true);
+};
+
+// A history step changes the address bar first and only afterwards dispatches the restored location
+// to the running screen, which then issues its own listings request. Reading the request log right
+// after goBack or goForward can therefore still hold the previous step's request, so the log is
+// polled until the step's own request is the only new one, and that request is then compared with
+// the restored link. Polling for the exact count is also the assertion that one history step caused
+// exactly one new listings request.
+const expectRestoredRequest = async (
+  requestedQueries: string[],
+  expectedCount: number,
+  expectedParams: Record<string, string>,
+  message: string,
+): Promise<void> => {
+  await expect.poll(() => requestedQueries.length, {
+    message: `${message} - expected exactly ${expectedCount} listings requests after the history step`,
+    timeout: 15_000,
+  }).toBe(expectedCount);
+  expect(Object.fromEntries(new URLSearchParams(requestedQueries.at(-1) ?? "")), message).toEqual(expectedParams);
+};
+
+// The applied values a restored link put back into the filter controls. Below the desktop breakpoint
+// those controls only exist inside the modal panel, so the panel is opened to read them - which also
+// proves the restored choice is really selected in the mobile panel - and closed again with Escape,
+// which returns focus to the trigger that opened it and must not fetch anything. An empty expected
+// value is an unapplied filter.
+const expectRestoredPanelValues = async (
+  page: Page,
+  requestedQueries: string[],
+  expected: { bodyType: string; currency: string; priceFrom: string },
+  width: number,
+): Promise<void> => {
+  const panelIsOpen = await openFilterPanelWhenModal(page);
+  await expect(page.locator("#listings-body-type-filter"), `the restored body type is selected at ${width}px`)
+    .toHaveValue(expected.bodyType);
+  await expect(page.locator("#listings-currency-filter"), `the restored currency is selected at ${width}px`)
+    .toHaveValue(expected.currency);
+  await expect(page.locator("#listings-price-from"), `the restored price draft stays out of the way at ${width}px`)
+    .toHaveValue(expected.priceFrom);
+  if (panelIsOpen) {
+    const requestsBeforeClose = requestedQueries.length;
+    await page.keyboard.press("Escape");
+    await expectFilterPanelClosed(page);
+    await expect(filterTrigger(page), `Escape returns focus to the filter trigger at ${width}px`).toBeFocused();
+    expect(requestedQueries.length, `reading the restored panel values sends no request at ${width}px`)
+      .toBe(requestsBeforeClose);
+  }
+};
+
+test.describe("Listings applied-state URL", () => {
+  test("every applied change writes exactly the applied state while typing writes nothing", async ({ page }) => {
+    const allListings = createUrlStateFixture();
+    const requestedQueries: string[] = [];
+    await mockFilterableListingsRoutes(page, allListings, requestedQueries);
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await gotoApp(page, "/listings", ".listings-page");
+    await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
+    const documentRequests = trackMainFrameDocumentRequests(page);
+
+    await expect(page.locator(".result-count")).toHaveText("40 results");
+    await expectAppliedUrl(page, "/listings", "an unfiltered browse keeps the plain route");
+
+    await selectBodyType(page, "SUV");
+    await expect(page.locator(".result-count")).toHaveText("20 results");
+    await expectAppliedUrl(page, "/listings?bodyType=SUV", "body type is its own parameter");
+
+    await currencyFilter(page).selectOption("EUR");
+    await commitPriceBound(page, "from", "22000");
+    await expect(page.locator(".result-count")).toHaveText("9 results");
+    await expectAppliedUrl(page, "/listings?bodyType=SUV&currency=EUR&priceFrom=22000", "currency and price follow the body type");
+
+    await page.locator("#listings-sort-filter").selectOption("year-asc");
+    await expectAppliedUrl(page, "/listings?bodyType=SUV&currency=EUR&priceFrom=22000&sort=year-asc", "the sort is part of the applied state");
+
+    await page.getByRole("button", { name: "Next" }).click();
+    await expect(page.locator(".pagination-indicator")).toHaveText("Page 2 of 2");
+    await expectAppliedUrl(page, "/listings?bodyType=SUV&currency=EUR&priceFrom=22000&sort=year-asc&page=2", "a page change adds only the page");
+
+    const requestsBeforeDrafts = requestedQueries.length;
+    await page.locator("#listings-search-input").fill("mod");
+    await page.locator("#listings-make-filter").fill("Tes");
+    expect(requestedQueries.length, "draft typing sends no listings request").toBe(requestsBeforeDrafts);
+    await expectAppliedUrl(page, "/listings?bodyType=SUV&currency=EUR&priceFrom=22000&sort=year-asc&page=2", "no draft reaches the URL");
+    await page.locator("#listings-make-filter").press("Escape");
+    await expect(page.locator("#listings-make-filter")).toHaveValue("");
+    expect(requestedQueries.length, "Escape over a combobox draft sends no request").toBe(requestsBeforeDrafts);
+
+    // Applying the search puts one applied parameter in its own slot and restarts on page 1.
+    await page.locator("#listings-search-input").press("Enter");
+    await expect(page.locator(".result-count")).toHaveText("9 results");
+    const appliedSearchUrl = "/listings?q=mod&bodyType=SUV&currency=EUR&priceFrom=22000&sort=year-asc";
+    await expectAppliedUrl(page, appliedSearchUrl, "the applied query and the applied filters share one link");
+    expect(Object.fromEntries(lastQuery(requestedQueries))).toMatchObject({ q: "mod", bodyType: "SUV", currency: "EUR", priceFrom: "22000", sort: "year-asc", page: "1" });
+
+    const requestsAfterSearch = requestedQueries.length;
+    await page.locator("#listings-mileage-from").fill("9000");
+    expect(requestedQueries.length, "an uncommitted range draft sends no listings request").toBe(requestsAfterSearch);
+    await expect(page.locator("#listings-mileage-from")).toHaveValue("9000");
+    expect(lastQuery(requestedQueries).has("mileageFrom"), "the uncommitted bound stays out of the request").toBe(false);
+    await expectAppliedUrl(page, appliedSearchUrl, "the uncommitted bound stays out of the URL");
+    await page.locator("#listings-mileage-from").press("Escape");
+    await expect(page.locator("#listings-mileage-from")).toHaveValue("");
+    expect(requestedQueries.length, "discarding the draft sends no request").toBe(requestsAfterSearch);
+    await expectAppliedUrl(page, appliedSearchUrl, "discarding the draft leaves the URL as it was");
+
+    expect(documentRequests, "no applied change or draft reloads the app").toEqual([]);
+    await page.screenshot({ path: "e2e-artifacts/listings-url-applied-1440.png", fullPage: true });
+  });
+
+  test("a direct link restores the applied request, controls, chips, badge, and page at 390px and 1440px", async ({ page }) => {
+    const allListings = createUrlStateFixture();
+    const requestedQueries: string[] = [];
+    await mockFilterableListingsRoutes(page, allListings, requestedQueries);
+    const link = "/listings?bodyType=SUV&currency=EUR&priceFrom=22000&sort=year-asc&page=2";
+
+    for (const viewportSize of [{ width: 390, height: 844 }, { width: 1440, height: 900 }]) {
+      const width = viewportSize.width;
+      await page.setViewportSize(viewportSize);
+      await gotoApp(page, link, ".listings-page");
+      await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
+
+      const requestParams = Object.fromEntries(new URLSearchParams(requestedQueries.at(-1) ?? ""));
+      expect(requestParams, `the link is the request the screen issues at ${width}px`).toEqual({
+        bodyType: "SUV", currency: "EUR", priceFrom: "22000", sort: "year-asc", page: "2", pageSize: "8",
+      });
+      await expectAppliedUrl(page, link, `the address bar keeps the link at ${width}px`);
+      await expect(page.locator(".result-count"), `the restored count at ${width}px`).toHaveText("9 results");
+      await expect(page.locator(".listing-card"), `the restored second page at ${width}px`).toHaveCount(1);
+      await expect(page.locator("#listings-sort-filter"), `the restored sort at ${width}px`).toHaveValue("year-asc");
+      await expect(page.locator(".pagination-indicator"), `the restored pagination at ${width}px`).toHaveText("Page 2 of 2");
+      await expectChipTexts(page, ["Body type: SUV", "Currency: EUR", "Price from: 22000"], `the restored chips at ${width}px`);
+
+      // The trigger badge is read while the trigger is still reachable, before the panel covers it.
+      const isModal = await filterTrigger(page).isVisible();
+      if (isModal) {
+        await expect(page.locator(".filter-trigger-badge"), `the trigger badge counts the restored filters at ${width}px`).toHaveText("3");
+      }
+
+      const panelIsOpen = await openFilterPanelWhenModal(page);
+      await expect(page.locator("#listings-body-type-filter"), `the restored body type at ${width}px`).toHaveValue("SUV");
+      await expect(page.locator("#listings-currency-filter"), `the restored currency at ${width}px`).toHaveValue("EUR");
+      await expect(page.locator("#listings-price-from"), `the restored lower bound at ${width}px`).toHaveValue("22000");
+      if (panelIsOpen) {
+        // Escape leaves the restored drafts as they are, so closing the panel adds no request.
+        const requestsBeforeClose = requestedQueries.length;
+        await page.keyboard.press("Escape");
+        await expectFilterPanelClosed(page);
+        expect(requestedQueries.length, `closing the panel over restored drafts sends no request at ${width}px`).toBe(requestsBeforeClose);
+      }
+
+      await page.screenshot({ path: `e2e-artifacts/listings-url-direct-${width}.png`, fullPage: true });
+    }
+  });
+
+  test("a refresh re-issues the applied request and restores every applied value at 390px and 1440px", async ({ page }) => {
+    const allListings = createUrlStateFixture();
+    const requestedQueries: string[] = [];
+    await mockFilterableListingsRoutes(page, allListings, requestedQueries);
+
+    for (const viewportSize of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+      const width = viewportSize.width;
+      requestedQueries.length = 0;
+      await page.setViewportSize(viewportSize);
+      await gotoApp(page, "/listings", ".listings-page");
+      await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
+
+      await selectBodyType(page, "SUV");
+      await selectCurrencyAndPriceBound(page, "EUR", "22000");
+      await page.locator("#listings-sort-filter").selectOption("year-desc");
+      await page.locator("#listings-search-input").fill("mod");
+      await page.locator("#listings-search-input").press("Enter");
+      await page.getByRole("button", { name: "Next" }).click();
+      await expect(page.locator(".pagination-indicator"), `the combined browse reaches its second page at ${width}px`).toHaveText("Page 2 of 2");
+      const beforeRefreshUrl = appliedUrlPathAndQuery(page);
+      const requestCountBeforeRefresh = requestedQueries.length;
+
+      await page.reload({ waitUntil: "load" });
+      await waitForAppReady(page, ".listings-page");
+
+      expect(appliedUrlPathAndQuery(page), `a refresh does not change the link at ${width}px`).toBe(beforeRefreshUrl);
+      expect(requestedQueries.length, "the refreshed screen issues its own request").toBeGreaterThan(requestCountBeforeRefresh);
+      expect(Object.fromEntries(new URLSearchParams(requestedQueries.at(-1) ?? "")), `the refreshed request is the applied request at ${width}px`).toEqual({
+        q: "mod", bodyType: "SUV", currency: "EUR", priceFrom: "22000", sort: "year-desc", page: "2", pageSize: "8",
+      });
+      await expect(page.locator(".result-count"), `the refreshed count at ${width}px`).toHaveText("9 results");
+      await expect(page.locator(".listing-card"), `the refreshed second page at ${width}px`).toHaveCount(1);
+      await expect(page.locator("#listings-search-input"), `the refreshed search stays applied at ${width}px`).toHaveValue("mod");
+      await expect(page.locator("#listings-sort-filter"), `the refreshed sort stays applied at ${width}px`).toHaveValue("year-desc");
+      await expect(page.locator(".pagination-indicator"), `the refreshed page indicator at ${width}px`).toHaveText("Page 2 of 2");
+      await expectChipTexts(page, ["Search: mod", "Body type: SUV", "Currency: EUR", "Price from: 22000"], `chips after a refresh at ${width}px`);
+      await expectRestoredPanelValues(page, requestedQueries, { bodyType: "SUV", currency: "EUR", priceFrom: "22000" }, width);
+      await page.screenshot({ path: `e2e-artifacts/listings-url-refresh-${width}.png`, fullPage: true });
+    }
+  });
+
+  test("Back and Forward walk every applied page back to the plain route at 390px and 1440px", async ({ page }) => {
+    const allListings = createUrlStateFixture();
+    const requestedQueries: string[] = [];
+    await mockFilterableListingsRoutes(page, allListings, requestedQueries);
+
+    for (const viewportSize of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+      const width = viewportSize.width;
+      requestedQueries.length = 0;
+      await page.setViewportSize(viewportSize);
+      await gotoApp(page, "/listings", ".listings-page");
+      await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
+      const documentRequests = trackMainFrameDocumentRequests(page);
+
+      await selectBodyType(page, "SUV");
+      await page.getByRole("button", { name: "Next" }).click();
+      await page.getByRole("button", { name: "Next" }).click();
+      await expect(page.locator(".pagination-indicator"), `the filtered browse reaches its third page at ${width}px`).toHaveText("Page 3 of 3");
+      await expectAppliedUrl(page, "/listings?bodyType=SUV&page=3", `the last applied state is the last history entry at ${width}px`);
+      const requestCountAfterPaging = requestedQueries.length;
+
+      // The plain route is one of those entries: the first filter applied after opening /listings
+      // pushed its own entry instead of replacing it, so three Back steps walk page 3, page 2, the
+      // filtered first page, and finally the unfiltered listings the visitor actually opened.
+      await page.goBack();
+      await expectAppliedUrl(page, "/listings?bodyType=SUV&page=2", `Back restores the applied link with its page at ${width}px`);
+      await expectRestoredRequest(requestedQueries, requestCountAfterPaging + 1, { bodyType: "SUV", page: "2", pageSize: "8" }, `Back re-issues the restored request at ${width}px`);
+      await expect(page.locator(".listing-card"), `Back shows the restored page at ${width}px`).toHaveCount(8);
+      await expect(page.locator(".pagination-indicator"), `Back restores the restored page number at ${width}px`).toHaveText("Page 2 of 3");
+      await expectRestoredPanelValues(page, requestedQueries, { bodyType: "SUV", currency: "", priceFrom: "" }, width);
+
+      await page.goBack();
+      await expectAppliedUrl(page, "/listings?bodyType=SUV", `Back again restores the first applied page at ${width}px`);
+      await expectRestoredRequest(requestedQueries, requestCountAfterPaging + 2, { bodyType: "SUV", page: "1", pageSize: "8" }, `Back re-issues the restored request at ${width}px`);
+      await expect(page.locator(".result-count"), `Back restores the applied result count at ${width}px`).toHaveText("20 results");
+      await expect(page.locator(".pagination-indicator"), `Back restarts the restored filter on page 1 at ${width}px`).toHaveText("Page 1 of 3");
+      await expectRestoredPanelValues(page, requestedQueries, { bodyType: "SUV", currency: "", priceFrom: "" }, width);
+
+      await page.goBack();
+      await expectAppliedUrl(page, "/listings", `Back reaches the plain route the visitor opened at ${width}px`);
+      await expectRestoredRequest(requestedQueries, requestCountAfterPaging + 3, { page: "1", pageSize: "8" }, `Back re-issues the unfiltered request at ${width}px`);
+      await expect(page.locator(".result-count"), `the plain route is the unfiltered browse at ${width}px`).toHaveText("40 results");
+      await expect(page.locator(".listing-card"), `the plain route shows its own first page at ${width}px`).toHaveCount(8);
+      await expect(page.locator(".pagination-indicator"), `the plain route pages over the whole catalog at ${width}px`).toHaveText("Page 1 of 5");
+      await expectChipTexts(page, [], `the plain route leaves no applied chip at ${width}px`);
+      await expectRestoredPanelValues(page, requestedQueries, { bodyType: "", currency: "", priceFrom: "" }, width);
+      expect(documentRequests, "Back is handled inside the running app").toEqual([]);
+
+      await page.goForward();
+      await expectAppliedUrl(page, "/listings?bodyType=SUV", `Forward restores the first applied page at ${width}px`);
+      await expectRestoredRequest(requestedQueries, requestCountAfterPaging + 4, { bodyType: "SUV", page: "1", pageSize: "8" }, `Forward re-issues the restored request at ${width}px`);
+      await expect(page.locator(".result-count"), `Forward restores the filtered count at ${width}px`).toHaveText("20 results");
+
+      await page.goForward();
+      await expectAppliedUrl(page, "/listings?bodyType=SUV&page=2", `Forward restores the applied link with its page at ${width}px`);
+      await expectRestoredRequest(requestedQueries, requestCountAfterPaging + 5, { bodyType: "SUV", page: "2", pageSize: "8" }, `Forward re-issues the restored request at ${width}px`);
+      await expect(page.locator(".pagination-indicator"), `Forward restores the second page at ${width}px`).toHaveText("Page 2 of 3");
+
+      await page.goForward();
+      await expectAppliedUrl(page, "/listings?bodyType=SUV&page=3", `Forward restores the last applied page at ${width}px`);
+      await expectRestoredRequest(requestedQueries, requestCountAfterPaging + 6, { bodyType: "SUV", page: "3", pageSize: "8" }, `Forward re-issues the restored request at ${width}px`);
+      await expect(page.locator(".listing-card"), `Forward shows the last page of the restored filter at ${width}px`).toHaveCount(4);
+      await expect(page.locator(".pagination-indicator"), `Forward ends on the last page at ${width}px`).toHaveText("Page 3 of 3");
+      await expectRestoredPanelValues(page, requestedQueries, { bodyType: "SUV", currency: "", priceFrom: "" }, width);
+      expect(documentRequests, "Forward is handled inside the running app").toEqual([]);
+      // Six history steps, six requests of their own - no step re-requested twice and none skipped.
+      expect(requestedQueries.length, `Back and Forward issue exactly their own six requests at ${width}px`).toBe(requestCountAfterPaging + 6);
+      await page.screenshot({ path: `e2e-artifacts/listings-url-history-${width}.png`, fullPage: true });
+    }
+  });
+
+  test("opening a card and returning restores the filters, the page, and that card in view at 390px and 1440px", async ({ page }) => {
+    const allListings = createUrlStateFixture();
+    const requestedQueries: string[] = [];
+    await mockFilterableListingsRoutes(page, allListings, requestedQueries);
+    await mockListingDetailRoutes(page, allListings);
+
+    for (const viewportSize of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+      const width = viewportSize.width;
+      requestedQueries.length = 0;
+      await page.setViewportSize(viewportSize);
+      await gotoApp(page, "/listings", ".listings-page");
+      await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
+      const documentRequests = trackMainFrameDocumentRequests(page);
+
+      await selectBodyType(page, "SUV");
+      await page.getByRole("button", { name: "Next" }).click();
+      await page.getByRole("button", { name: "Next" }).click();
+      await expect(page.locator(".pagination-indicator"), `the filtered browse reaches its third page at ${width}px`).toHaveText("Page 3 of 3");
+
+      // Which listing sits at that position is the fixture's business, not the test's: the card's own
+      // element id is read from the rendered card and reused as the details route and after the return.
+      const openedCard = page.locator(".listing-card").nth(2);
+      const openedCardId = await openedCard.getAttribute("id");
+      expect(openedCardId, `the opened card names itself with its own element id at ${width}px`).toMatch(/^listing-card-\d+$/);
+      const openedListingId = Number((openedCardId ?? "").slice("listing-card-".length));
+      await openedCard.click();
+      await expect(page, `the card opens its own details route at ${width}px`).toHaveURL(new RegExp(`/listings/${openedListingId}$`));
+      await expect(page.locator(".details-shell"), `the details screen renders at ${width}px`).toBeVisible();
+
+      await page.locator(".details-header button.back-button").click();
+      await expectAppliedUrl(page, "/listings?bodyType=SUV&page=3", `the return path restores the listings page and its page at ${width}px`);
+      await expect(page.locator(".result-count"), `the return restores the applied count at ${width}px`).toHaveText("20 results");
+      await expect(page.locator(".listing-card"), `the return restores the third page at ${width}px`).toHaveCount(4);
+      await expect(page.locator(".pagination-indicator"), `the return keeps the third page at ${width}px`).toHaveText("Page 3 of 3");
+      await expectCardInView(page, `#${openedCardId}`, `the opened card is scrolled back into view at ${width}px`);
+      await expectRestoredPanelValues(page, requestedQueries, { bodyType: "SUV", currency: "", priceFrom: "" }, width);
+      expect(documentRequests, "the detail page and its return stay inside the running app").toEqual([]);
+      await page.screenshot({ path: `e2e-artifacts/listings-url-return-${width}.png`, fullPage: true });
+
+      // The remembered card is used by one return: a fresh visit to the same link is a new browse that
+      // restores the applied page from the link alone.
+      await page.goto("/listings?bodyType=SUV&page=3");
+      await waitForAppReady(page, ".listings-page");
+      await expect(page.locator(".listing-card"), `a fresh visit restores the same page at ${width}px`).toHaveCount(4);
+      await expect(page.locator(".pagination-indicator"), `a fresh visit keeps the third page at ${width}px`).toHaveText("Page 3 of 3");
+      await expectRestoredPanelValues(page, requestedQueries, { bodyType: "SUV", currency: "", priceFrom: "" }, width);
+    }
+  });
+
+  test("a malformed link is reduced to one valid request, a clean URL, and no error state", async ({ page }) => {
+    const allListings = createUrlStateFixture();
+    const requestedQueries: string[] = [];
+    await mockFilterableListingsRoutes(page, allListings, requestedQueries);
+    const malformedLink = "/listings?bodyType=Bogus&currency=EUR&priceFrom=10000000000&sort=best&page=0&mileageTo=12.5&make=Tesla&q=te";
+
+    for (const viewportSize of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+      const width = viewportSize.width;
+      requestedQueries.length = 0;
+      await page.setViewportSize(viewportSize);
+      await gotoApp(page, malformedLink, ".listings-page");
+      await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
+
+      await expectAppliedUrl(page, "/listings?make=Tesla&q=te&currency=EUR", `the link is reduced to what can be requested at ${width}px`);
+      expect(Object.fromEntries(new URLSearchParams(requestedQueries.at(-1) ?? "")), `the reduced request is the applied state at ${width}px`).toEqual({
+        make: "Tesla", q: "te", currency: "EUR", page: "1", pageSize: "8",
+      });
+      await expect(page.locator(".result-count"), `the reduced browse still has results at ${width}px`).toHaveText("10 results");
+      await expect(page.getByRole("alert"), `a reduced link is not an error at ${width}px`).toHaveCount(0);
+      await expect(page.locator(".listing-card"), `the reduced browse still pages at ${width}px`).toHaveCount(8);
+      await expect(page.locator(".pagination-indicator"), `page 0 falls back to the first page at ${width}px`).toHaveText("Page 1 of 2");
+      await expect(page.locator("#listings-search-input"), `the valid query stays applied at ${width}px`).toHaveValue("te");
+      await expect(page.locator("#listings-sort-filter"), `an unsupported sort is not applied at ${width}px`).toHaveValue("");
+      await expectChipTexts(page, ["Search: te", "Make: Tesla", "Currency: EUR"], `chips describe only the applied values at ${width}px`);
+
+      const isModal = await openFilterPanelWhenModal(page);
+      await expect(page.locator("#listings-make-filter"), `the valid make stays applied at ${width}px`).toHaveValue("Tesla");
+      await expect(page.locator("#listings-body-type-filter"), `an unsupported body type is not applied at ${width}px`).toHaveValue("");
+      await expect(page.locator("#listings-mileage-to"), `a malformed mileage bound is not applied at ${width}px`).toHaveValue("");
+      await expect(page.locator("#listings-price-from"), `an out-of-range amount is not applied at ${width}px`).toHaveValue("");
+      await expect(page.locator("#listings-price-from"), `the currency from the link is still usable at ${width}px`).toBeEnabled();
+      if (isModal) {
+        await page.keyboard.press("Escape");
+        await expectFilterPanelClosed(page);
+      }
+
+      await page.screenshot({ path: `e2e-artifacts/listings-url-malformed-${width}.png`, fullPage: true });
+    }
+  });
+
+  test("a page the catalog no longer has recovers once to the last page and the URL follows", async ({ page }) => {
+    const allListings = createUrlStateFixture();
+    const requestedQueries: string[] = [];
+    await mockFilterableListingsRoutes(page, allListings, requestedQueries);
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await gotoApp(page, "/listings?make=Tesla&page=9", ".listings-page");
+    await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
+
+    const requestedPages = requestedQueries.map(query => new URLSearchParams(query).get("page"));
+    expect(requestedPages.at(-2), "the out-of-range page is asked for once").toBe("9");
+    expect(requestedPages.at(-1), "the recovery asks for the last available page").toBe("3");
+    await expectAppliedUrl(page, "/listings?make=Tesla&page=3", "the link describes the page that is really on screen");
+    await expect(page.locator(".listing-card")).toHaveCount(4);
+    await expect(page.locator(".pagination-indicator")).toHaveText("Page 3 of 3");
+    await expect(page.locator("#listings-make-filter")).toHaveValue("Tesla");
   });
 });

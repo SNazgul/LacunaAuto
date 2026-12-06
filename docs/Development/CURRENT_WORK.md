@@ -2,7 +2,7 @@
 
 ## Current Goal
 
-Continue milestone 2 browsing with source-currency price filtering for published listings.
+Continue milestone 2 browsing with shareable Listings state for published listings.
 
 ## Now
 
@@ -14,15 +14,23 @@ Continue milestone 2 browsing with source-currency price filtering for published
 - [x] Present the existing Listings filters through one full-screen mobile panel and persistent desktop sidebar; verify focus, localization, applied/draft state, and 390/768/1440 px layouts.
 - [x] Integrate the optional localized body type filter through the `/listings` UI, Web proxy, API, and published-only query; verify the nullable-column migration against an old-schema database, combined filtering before count and paging, EN/UK/RU localization, and 390/768/1440 px browser behavior.
 - [x] Integrate a published-catalog currency selector and optional inclusive price bounds through `/listings`, Web proxy, and the published-only API query; verify source-currency comparison, combined filtering, validation, chips, EN/UK/RU localization, and populated 390/768/1440 px browser states.
+- [x] Carry the applied Listings browse state in the `/listings` URL and restore the same request, selections, page, and result position from links, refresh, history, and details return; verify it at mobile and desktop widths.
 
 Keep the next change as a small end-to-end slice. Authentication, listing management, photo upload/storage, chat, and Hybrid work remain separate.
 
 ## Next
 
-Review and integrate task 24 before selecting another browsing slice. Keep prices in each listing's original currency until real conversion is explicitly implemented.
+Review and integrate task 25 before selecting another browsing slice. Keep prices in each listing's original currency until real conversion is explicitly implemented.
 
 ## Recently Completed
 
+- Task 25 Listings return state verified on 2026-12-06 on `codex/25-listings-return-state`.
+  - `/listings` writes only applied make/model/location, keyword, year/mileage/fuel/transmission/body type, source-currency price, sort, and page to a canonical URL. Draft text stays local and sends no listings request. A direct link, refresh, Back/Forward, and the details return path restore the applied request and controls. The first applied change preserves the plain `/listings` history entry; an invalid page still recovers once to the last available page and replaces that URL.
+  - Opening a card remembers the listings URL and card position for the details return control. The returned page scrolls the card into view when it is still present. A direct details visit without remembered browse state returns to `/listings`.
+  - `ListingsAppliedQuery` and component tests cover URL parsing and canonical writing, malformed links, draft isolation, history, pagination recovery, and details return. Windows Release UI.Shared tests passed **252/252**; API tests passed **200/200**.
+  - The full Listings Playwright spec passed **72/72** against the running Web and API on a separate temporary PostgreSQL 17 database. New direct-link, refresh, Back/Forward, details-return, combined body/currency/price, and page >1 scenarios ran at **390 and 1440 px**. Existing EN/UK/RU, focus, keyboard, mobile panel, validation, and error scenarios also passed. Populated 390 and 1440 px screenshots were inspected without horizontal overflow.
+  - A live Web → API → PostgreSQL request with `bodyType=SUV&currency=USD&priceFrom=35000&sort=mileage-asc&page=2` returned 12 matching published listings across 2 pages and 4 items on page 2. Browser direct link, refresh, and details return restored that state and the opened card at both widths. The temporary database was isolated from the existing PostgreSQL service and stopped after verification.
+  - Full-solution restore, build, and test still stop at the existing `NETSDK1147` missing `maui-android` workload in the Hybrid and Frontend projects. No product-scope or roadmap change was made.
 - Task 24 source-currency price filtering verified on 2026-12-05 on `codex/24-source-currency-price`.
   - `GET /api/listings/currencies` returns sorted, case-insensitively distinct uppercase codes from published listings only, independently of page filters. `GET /api/listings/page` accepts a currency alone or optional inclusive `priceFrom`/`priceTo` within it, composes every predicate before count and paging, and compares no amount across currencies. Bounds without currency and invalid ranges return 400 ProblemDetails with `traceId`. The Web proxy forwards valid and invalid page parameters and preserves API 400 responses; Home and Details are unchanged.
   - `/listings` uses the existing desktop sidebar and mobile panel for the currency selector and price range. Price drafts apply on blur or Enter, and mobile `Show results` validates year, mileage, and price together. Invalid drafts preserve the applied results. Currency and each price bound have individual removable chips; clearing currency also clears its bounds. EN/UK/RU controls and errors were checked in populated states at 390, 768, and 1440 px, and representative screenshots were inspected without horizontal overflow.

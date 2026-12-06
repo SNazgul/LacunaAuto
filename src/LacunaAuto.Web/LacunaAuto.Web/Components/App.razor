@@ -38,6 +38,28 @@
             window.scrollTo({ top: Math.max(0, targetTop - headerHeight - 8), behavior: "auto" });
         };
 
+        window.lacunaListings.scrollListingCardIntoView = function (cardId, headerSelector)
+        {
+            // Returning from a detail page has to land on the card the visitor left, not on the top
+            // of the page: the same sticky-header offset the pager uses keeps that card readable
+            // below the header instead of hidden behind it.
+            if (typeof cardId !== "string" || cardId.length === 0)
+            {
+                return;
+            }
+
+            const card = document.getElementById(cardId);
+            if (!(card instanceof HTMLElement))
+            {
+                return;
+            }
+
+            const header = document.querySelector(headerSelector);
+            const headerHeight = header instanceof HTMLElement ? header.getBoundingClientRect().height : 0;
+            const cardTop = card.getBoundingClientRect().top + window.scrollY;
+            window.scrollTo({ top: Math.max(0, cardTop - headerHeight - 8), behavior: "auto" });
+        };
+
         window.lacunaListings.scrollListboxOptionIntoView = function (optionId)
         {
             if (typeof optionId !== "string" || optionId.length === 0)

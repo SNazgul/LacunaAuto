@@ -5,6 +5,7 @@
 @using Microsoft.AspNetCore.Components.Web
 @implements IDisposable
 @inject ListingsClient BrowsingApi
+@inject ListingsBrowseState BrowseState
 @using Microsoft.Extensions.Localization
 @inject IStringLocalizer<LacunaAuto.UI.Shared.Resources.SharedResources> Localizer
 @inject NavigationManager Navigation
@@ -568,7 +569,10 @@
                 {
                     @foreach (var listing in _listings)
                     {
-                        <VehicleListingCard @key="listing.Id" Model="listing" OnClick="() => NavigateToDetails(listing.Id)" />
+                        <VehicleListingCard @key="listing.Id"
+                                            Model="listing"
+                                            CardElementId="@GetListingCardElementId(listing.Id)"
+                                            OnClick="() => NavigateToDetails(listing.Id)" />
                     }
                 }
             </div>
@@ -690,7 +694,90 @@
     private string? _pendingLocationOptionScrollId;
     private ElementReference _resultsHeading;
 
-    protected override Task OnInitializedAsync() => LoadAsync();
+    // The applied state travels in the URL. A URL that already spells the applied state exactly is
+    // a history entry the visitor really reached, so the next change becomes its own entry; a URL
+    // the screen only received - a shared, stale, or hand-edited link, or a restored location in
+    // another spelling - is rewritten in place so Back is never asked to step past a link that was
+    // never on screen. The plain /listings route agrees with an unfiltered browse, so the first
+    // filter applied after opening it pushes and the visitor can always walk Back to it.
+    private bool _listingsUrlNeedsNormalization;
+    private int? _returnToListingId;
+    private string? _pendingReturnCardId;
+
+    // A listings route is opened three ways: a link or refresh, where the URL is the whole state;
+    // browser Back or Forward, which is the same thing with a URL the app wrote earlier; and the
+    // return path of a detail page, which also carries the card the visitor came from. Applied
+    // values are restored before the first request so the screen never shows one state and asks
+    // for another, and a remembered card is only restored for exactly the listings URL that
+    // produced it - any other listings query is a new browse.
+    protected override async Task OnInitializedAsync()
+    {
+        // Browser Back and Forward change only the query string, and the router keeps this same
+        // component instance for that, so OnInitializedAsync never runs again. The location event
+        // is what lets a restored link be read the same way a fresh one is.
+        Navigation.LocationChanged += OnLocationChanged;
+        var appliedQuery = ListingsAppliedQuery.Parse(Navigation.Uri);
+        ApplyAppliedQuery(appliedQuery);
+        MarkListingsUrlNormalization();
+        _returnToListingId = BrowseState.TakeReturnListingId(CurrentListingsUrl());
+
+        if (HasSelectedMake())
+        {
+            _ = LoadModelOptionsForSelectedMakeAsync();
+        }
+
+        await LoadAsync();
+    }
+
+    // One Back or Forward step arrives here as a URL the screen wrote earlier. It is applied as a
+    // whole state and re-requested, so the results, the controls, and the address bar describe the
+    // same browse again. A location the screen wrote itself already matches what is applied, so it
+    // is recognized and never causes a second request.
+    private void OnLocationChanged(object? sender, LocationChangedEventArgs args)
+    {
+        if (!IsListingsLocation(args.Location))
+        {
+            return;
+        }
+
+        var appliedQuery = ListingsAppliedQuery.Parse(args.Location);
+        if (CurrentAppliedQuery().Equals(appliedQuery))
+        {
+            return;
+        }
+
+        // A location event is not guaranteed to arrive on the renderer's synchronization context,
+        // so the whole restore - the applied state, the controls, and the request it causes - runs
+        // on the dispatcher instead of on the caller's thread.
+        _ = InvokeAsync(() => ApplyRestoredLocationAsync(appliedQuery));
+    }
+
+    private async Task ApplyRestoredLocationAsync(ListingsAppliedQuery appliedQuery)
+    {
+        ApplyAppliedQuery(appliedQuery);
+        // A history step usually carries a link this screen wrote itself and needs no rewrite; a
+        // location coming from somewhere else is normalized in place instead of adding an entry.
+        MarkListingsUrlNormalization();
+        _returnToListingId = BrowseState.TakeReturnListingId(CurrentListingsUrl());
+        if (HasSelectedMake())
+        {
+            _ = LoadModelOptionsForSelectedMakeAsync();
+        }
+
+        StateHasChanged();
+        await LoadAsync();
+        StateHasChanged();
+    }
+
+    // Only the listings route belongs to this screen: a location event for another route means the
+    // page is being left, not restored.
+    private bool IsListingsLocation(string location)
+    {
+        var relative = Navigation.ToBaseRelativePath(location);
+        var queryIndex = relative.IndexOfAny(['?', '#']);
+        var path = queryIndex < 0 ? relative : relative[..queryIndex];
+        return string.Equals(path, "listings", StringComparison.OrdinalIgnoreCase);
+    }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
@@ -741,6 +828,20 @@
             await JsRuntime.InvokeVoidAsync("lacunaListings.scrollListboxOptionIntoView", optionId);
         }
 
+        // The restored card is only acted on once the results are really on screen: an intermediate
+        // render still showing the loading placeholders has no card to scroll to, and the request is
+        // repeated on the next render instead of being spent on a missing element.
+        if (_pendingReturnCardId is not null && !_isLoading && !_hasError)
+        {
+            var cardId = _pendingReturnCardId;
+            _pendingReturnCardId = null;
+            await JsRuntime.InvokeVoidAsync(
+                "lacunaListings.scrollListingCardIntoView",
+                cardId,
+                ".listings-page .page-header");
+            await _resultsHeading.FocusAsync(preventScroll: true);
+        }
+
         if (!_focusResultsOnNextRender || _isLoading || _hasError)
         {
             return;
@@ -764,6 +865,12 @@
     {
         var request = StartNewRequest();
         var requestVersion = ++_loadVersion;
+
+        // Every applied filter, search, sort, and page change reaches the request through here, so
+        // this is the one place that keeps the URL equal to the request being issued. Drafts are
+        // never part of it, and it runs before the request so a failed request still leaves a link
+        // that describes the state the screen is showing.
+        SyncListingsUrl();
 
         _isLoading = true;
         _hasError = false;
@@ -817,6 +924,10 @@
                 _currentPage > listingsPage.TotalPages)
             {
                 _currentPage = listingsPage.TotalPages;
+                // The out-of-range page is the link that produced this request, so the recovery
+                // replaces that entry with the page it recovered to rather than leaving a page the
+                // catalog does not have behind in the history.
+                _listingsUrlNeedsNormalization = true;
                 await LoadAsync(allowLastPageRecovery: false, focusResultsAfterSuccess);
                 return;
             }
@@ -824,6 +935,19 @@
             _listings = listingsPage.Items;
             _totalCount = listingsPage.TotalCount;
             _totalPages = listingsPage.TotalPages;
+
+            // Returning from a detail page restores the place in the results the card was opened
+            // from, not only the page: the opened card is brought back into view while it is still
+            // part of the restored result set, and a restored set that no longer contains it simply
+            // starts at the top of the page it now holds.
+            if (_returnToListingId is not null)
+            {
+                var returnListingId = _returnToListingId.Value;
+                _returnToListingId = null;
+                _pendingReturnCardId = _listings.Any(listing => listing.Id == returnListingId)
+                    ? GetListingCardElementId(returnListingId)
+                    : null;
+            }
 
             if (_availableMakes.Count == 0 || _hasMakeOptionsError)
             {
@@ -1083,6 +1207,7 @@
 
     public void Dispose()
     {
+        Navigation.LocationChanged -= OnLocationChanged;
         _filterPanelInterop?.Dispose();
         _filterPanelInterop = null;
         _activeRequest?.Cancel();
@@ -1104,7 +1229,117 @@
 
     private void NavigateToDetails(int id)
     {
+        // The listings URL is the state to come back to and the card is the place in those results
+        // to come back to. Both describe this browse, so they travel with the navigation instead of
+        // becoming part of the shareable listings link.
+        BrowseState.RememberListingsPosition(CurrentListingsUrl(), id);
         Navigation.NavigateTo($"/listings/{id}");
+    }
+
+    // The listings URL the screen currently shows, in the same app-relative form the contract
+    // writes, so a link the screen wrote and a link it received compare as the same state.
+    private string CurrentListingsUrl()
+    {
+        return $"/{Navigation.ToBaseRelativePath(Navigation.Uri)}";
+    }
+
+    // Writes the applied request into the URL. A received link or a restored location that does not
+    // spell the applied state exactly is normalized in place, so the visitor cannot end up with a
+    // history entry for a state that was never on screen; every other write is a change the visitor
+    // caused inside the screen and therefore becomes its own history entry, which is what keeps the
+    // plain route and each earlier applied page reachable with Back.
+    private void SyncListingsUrl()
+    {
+        var appliedUrl = CurrentAppliedQuery().BuildUrl();
+        if (string.Equals(appliedUrl, CurrentListingsUrl(), StringComparison.Ordinal))
+        {
+            // The address bar already describes this request, so nothing is written and the next
+            // write is a visitor change that must push its own entry.
+            _listingsUrlNeedsNormalization = false;
+            return;
+        }
+
+        Navigation.NavigateTo(appliedUrl, forceLoad: false, replace: _listingsUrlNeedsNormalization);
+        _listingsUrlNeedsNormalization = false;
+    }
+
+    // Decides, for a link the screen received or a location a history step restored, whether the
+    // address bar still has to be normalized to the applied state it stands for.
+    private void MarkListingsUrlNormalization()
+    {
+        _listingsUrlNeedsNormalization = !IsAppliedUrlInAddressBar();
+    }
+
+    private bool IsAppliedUrlInAddressBar()
+    {
+        return string.Equals(CurrentAppliedQuery().BuildUrl(), CurrentListingsUrl(), StringComparison.Ordinal);
+    }
+
+    private ListingsAppliedQuery CurrentAppliedQuery()
+    {
+        return new ListingsAppliedQuery(
+            SelectedMakeOrNull(),
+            SelectedModelOrNull(),
+            SelectedLocationOrNull(),
+            SelectedSearchOrNull(),
+            _appliedYearFrom,
+            _appliedYearTo,
+            _mileageFrom,
+            _mileageTo,
+            NonBlankOrNull(_selectedFuelType),
+            NonBlankOrNull(_selectedTransmission),
+            SelectedBodyTypeOrNull(),
+            SelectedCurrencyOrNull(),
+            _priceFrom,
+            _priceTo,
+            SelectedSortOrNull(),
+            _currentPage);
+    }
+
+    // Brings every control, draft, and range field in line with the applied state read from the
+    // URL, so a restored link shows the same values the visitor applied and every draft starts from
+    // the applied value rather than from an empty field.
+    private void ApplyAppliedQuery(ListingsAppliedQuery appliedQuery)
+    {
+        _selectedMake = appliedQuery.Make ?? string.Empty;
+        _makeQuery = _selectedMake;
+        _selectedModel = appliedQuery.Model ?? string.Empty;
+        _modelQuery = _selectedModel;
+        _selectedLocation = appliedQuery.Location ?? string.Empty;
+        _locationQuery = _selectedLocation;
+        _appliedSearch = appliedQuery.Keyword ?? string.Empty;
+        _searchDraft = _appliedSearch;
+        _appliedYearFrom = appliedQuery.YearFrom;
+        _appliedYearTo = appliedQuery.YearTo;
+        _yearFromInput = _appliedYearFrom?.ToString(CultureInfo.InvariantCulture) ?? string.Empty;
+        _yearToInput = _appliedYearTo?.ToString(CultureInfo.InvariantCulture) ?? string.Empty;
+        _yearRangeError = YearRangeValidationError.None;
+        _isYearFromInvalid = false;
+        _isYearToInvalid = false;
+        _mileageFrom = appliedQuery.MileageFrom;
+        _mileageTo = appliedQuery.MileageTo;
+        RestoreMileageDraftsToApplied();
+        _mileageRangeError = null;
+        _selectedFuelType = appliedQuery.FuelType ?? string.Empty;
+        _selectedTransmission = appliedQuery.Transmission ?? string.Empty;
+        _selectedBodyType = appliedQuery.BodyType ?? string.Empty;
+        _selectedCurrency = appliedQuery.Currency ?? string.Empty;
+        _priceFrom = appliedQuery.PriceFrom;
+        _priceTo = appliedQuery.PriceTo;
+        RestorePriceDraftsToApplied();
+        _priceRangeError = null;
+        _selectedSort = appliedQuery.Sort ?? string.Empty;
+        _currentPage = appliedQuery.Page;
+    }
+
+    private static string? NonBlankOrNull(string value)
+    {
+        return string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+    }
+
+    private static string GetListingCardElementId(int listingId)
+    {
+        return $"listing-card-{listingId}";
     }
 
     // One panel element and one applied/draft state serve both layouts. Below the desktop

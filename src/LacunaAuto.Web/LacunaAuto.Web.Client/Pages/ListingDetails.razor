@@ -3,6 +3,7 @@
 @using LacunaAuto.UI.Shared.Formatting
 @implements IDisposable
 @inject ListingsClient BrowsingApi
+@inject ListingsBrowseState BrowseState
 @using Microsoft.Extensions.Localization
 @using System.Globalization
 @inject IStringLocalizer<LacunaAuto.UI.Shared.Resources.SharedResources> Localizer
@@ -192,9 +193,13 @@
         Navigation.NavigateTo("/");
     }
 
+    // The listings screen is where a card came from, so the return path goes back to exactly that
+    // listings page: its applied filters, sort, and page are part of its URL and are restored with
+    // it. A detail page opened directly has no listings page in this session and falls back to the
+    // plain listings route.
     private void NavigateToListings()
     {
-        Navigation.NavigateTo("/listings");
+        Navigation.NavigateTo(BrowseState.ReturnUrl);
     }
 
     private string FormatMileage()
