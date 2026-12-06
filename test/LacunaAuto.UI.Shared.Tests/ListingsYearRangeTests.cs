@@ -42,6 +42,7 @@ public sealed class ListingsYearRangeTests : IDisposable
         _context = new BunitContext();
         _context.Services.AddSingleton<IStringLocalizer<SharedResources>>(new PassThroughLocalizer());
         _context.Services.AddSingleton(new ListingsClient(CreateHttpClient()));
+        _context.Services.AddSingleton(new ListingsBrowseState());
 
         // The listings page hands its responsive filter panel to JavaScript during its first render.
         // These tests verify the applied/draft year-range state, not the panel script, so only this

@@ -17,6 +17,10 @@ builder.Services.AddScoped(_ => new HttpClient
 });
 builder.Services.AddScoped<ListingsClient>();
 
+// One browsing position per app session: the Listings screen records it, the Details screen's
+// return path reads it. It is not part of the listings URL contract.
+builder.Services.AddScoped<ListingsBrowseState>();
+
 var host = builder.Build();
 
 // Initialize culture from user preferences

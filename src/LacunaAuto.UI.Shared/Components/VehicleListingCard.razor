@@ -4,7 +4,7 @@
 @using System.Globalization
 @inject IStringLocalizer<Resources.SharedResources> Localizer
 
-<article class="listing-card" @onclick="HandleClick">
+<article class="listing-card" id="@CardElementId" @onclick="HandleClick">
     <div class="card-image">
         @if (!string.IsNullOrEmpty(Model.ImageUrl))
         {
@@ -55,6 +55,12 @@
 
     [Parameter]
     public EventCallback OnClick { get; set; }
+
+    // Optional element name for this exact card. The listings screen uses it to bring one specific
+    // card back into view when the visitor returns from that card's details page; a caller that has
+    // no such need leaves it unset and the card renders exactly as before.
+    [Parameter]
+    public string? CardElementId { get; set; }
 
     [CascadingParameter]
     public UserPreferences? Preferences { get; set; }
