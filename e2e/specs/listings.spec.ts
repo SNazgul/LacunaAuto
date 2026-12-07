@@ -61,6 +61,17 @@ const orderListings = (listings: ListingCard[], sort: string | null): ListingCar
     return ordered.sort((a, b) => b.mileage - a.mileage || a.id - b.id);
   }
 
+  // Price ordering belongs to the paged route too, and only inside the source currency the request
+  // named: it ranks each listing's own stored amount, with equal amounts keeping ID ascending in both
+  // directions. It is never compared across currencies, and never applied on the unpaged Home route.
+  if (sort === "price-asc") {
+    return ordered.sort((a, b) => a.price - b.price || a.id - b.id);
+  }
+
+  if (sort === "price-desc") {
+    return ordered.sort((a, b) => b.price - a.price || a.id - b.id);
+  }
+
   return ordered.sort((a, b) => a.id - b.id);
 };
 
@@ -379,6 +390,14 @@ const mockFilterableListingsRoutes = async (
     const pageNumber = Number(url.searchParams.get("page") ?? "1");
     const pageSize = Number(url.searchParams.get("pageSize") ?? PAGE_SIZE.toString());
     if (model !== null && make === null) {
+      await route.fulfill({ status: 400, json: PROBLEM_DETAILS });
+      return;
+    }
+
+    // Same contract as the API: a price ordering compares the listings' own amounts and is only a
+    // valid request together with the source currency it compares inside of. A browser that ever
+    // asked for one without a currency would see this 400 instead of a quietly reordered page.
+    if ((sort === "price-asc" || sort === "price-desc") && currency === null) {
       await route.fulfill({ status: 400, json: PROBLEM_DETAILS });
       return;
     }
@@ -5120,6 +5139,320 @@ test.describe("Listings source-currency price filter", () => {
         }
         await chipRemoveButton(page, locale.removeCurrency).click();
         await expectChipTexts(page, [], `${locale.label} chip row clears at ${width}px`);
+      }
+    }
+  });
+});
+
+// --- Source-currency price ordering ------------------------------------------------------------
+// A price ordering ranks each listing's own stored amount, so it is offered, requested, and applied
+// only together with the source currency it compares inside of. The fixture keeps a currency-local
+// three-way tie (ids 1, 3, 6 all hold 30000 USD) plus a row that holds the same amount in another
+// currency (id 4, 30000 EUR), so an ordering that mixed currencies could not pass by accident. Ten
+// USD rows span two result pages, so the ordering has a real page 2 and real page slices to show.
+const createPriceOrderingFixture = (): ListingCard[] => [
+  { id: 1, make: "Tesla", model: "Tie A", trimOrVariant: "Long Range", year: 2021, price: 30000, originalCurrencyCode: "USD", mileage: 15000, fuelType: "Electric", transmission: "Automatic", location: "Kyiv, Ukraine", imageUrl: null, isNew: false },
+  { id: 2, make: "Honda", model: "Lowest", trimOrVariant: "Base", year: 2024, price: 12000, originalCurrencyCode: "USD", mileage: 3000, fuelType: "Petrol", transmission: "Manual", location: "Lviv, Ukraine", imageUrl: null, isNew: false },
+  { id: 3, make: "Mazda", model: "Tie B", trimOrVariant: "Comfort", year: 2019, price: 30000, originalCurrencyCode: "USD", mileage: 9000, fuelType: "Petrol", transmission: "Automatic", location: "Odesa, Ukraine", imageUrl: null, isNew: false },
+  { id: 4, make: "Kia", model: "Euro Same", trimOrVariant: "City", year: 2022, price: 30000, originalCurrencyCode: "EUR", mileage: 2000, fuelType: "Diesel", transmission: "Manual", location: "Kharkiv, Ukraine", imageUrl: null, isNew: false },
+  { id: 5, make: "Dacia", model: "Euro Lowest", trimOrVariant: "Street", year: 2020, price: 9000, originalCurrencyCode: "EUR", mileage: 40000, fuelType: "Petrol", transmission: "Manual", location: "Poltava, Ukraine", imageUrl: null, isNew: false },
+  { id: 6, make: "Toyota", model: "Tie C", trimOrVariant: "Line", year: 2020, price: 30000, originalCurrencyCode: "USD", mileage: 9000, fuelType: "Hybrid", transmission: "Automatic", location: "Dnipro, Ukraine", imageUrl: null, isNew: false },
+  { id: 7, make: "Ford", model: "Mid", trimOrVariant: "GT", year: 2025, price: 27500.5, originalCurrencyCode: "USD", mileage: 3000, fuelType: "Petrol", transmission: "Manual", location: "Kyiv, Ukraine", imageUrl: null, isNew: false },
+  { id: 8, make: "Audi", model: "Highest", trimOrVariant: "S line", year: 2018, price: 60000, originalCurrencyCode: "USD", mileage: 20000, fuelType: "Diesel", transmission: "Automatic", location: "Uzhhorod, Ukraine", imageUrl: null, isNew: false },
+  { id: 9, make: "Skoda", model: "Second", trimOrVariant: "Ambition", year: 2020, price: 15000, originalCurrencyCode: "USD", mileage: 8500, fuelType: "Petrol", transmission: "Manual", location: "Lviv, Ukraine", imageUrl: null, isNew: false },
+  { id: 10, make: "Volvo", model: "Fourth", trimOrVariant: "Plus", year: 2023, price: 40000, originalCurrencyCode: "USD", mileage: 11000, fuelType: "Hybrid", transmission: "Automatic", location: "Kyiv, Ukraine", imageUrl: null, isNew: false },
+  { id: 11, make: "BMW", model: "Fifth", trimOrVariant: "xDrive", year: 2021, price: 42000, originalCurrencyCode: "USD", mileage: 25000, fuelType: "Diesel", transmission: "Automatic", location: "Odesa, Ukraine", imageUrl: null, isNew: false },
+  { id: 12, make: "Seat", model: "Third", trimOrVariant: "Style", year: 2022, price: 45000, originalCurrencyCode: "USD", mileage: 6000, fuelType: "Petrol", transmission: "Manual", location: "Kharkiv, Ukraine", imageUrl: null, isNew: false },
+];
+
+const priceOrderLabels = {
+  asc: "Lowest price first",
+  desc: "Highest price first",
+};
+
+const baseSortLabels = [
+  "Default order",
+  "Newest first",
+  "Oldest first",
+  "Lowest mileage first",
+  "Highest mileage first",
+];
+
+// A card heading is the whole visible name the ordering has to show: VehicleListingCard renders
+// `@Model.Model @Model.TrimOrVariant` in one h3, so every ordering expectation spells model plus trim
+// and never the model alone.
+const usdAscendingHeadings = [
+  "Lowest Base", "Second Ambition", "Mid GT", "Tie A Long Range", "Tie B Comfort", "Tie C Line",
+  "Fourth Plus", "Fifth xDrive",
+];
+
+const usdDescendingHeadings = [
+  "Highest S line", "Third Style", "Fifth xDrive", "Fourth Plus", "Tie A Long Range", "Tie B Comfort",
+  "Tie C Line", "Mid GT",
+];
+
+test.describe("Listings source-currency price ordering", () => {
+  test("price ordering is offered only with an applied currency and orders both directions with ID tie-breakers", async ({ page }) => {
+    const allListings = createPriceOrderingFixture();
+    const requestedQueries: string[] = [];
+    await mockFilterableListingsRoutes(page, allListings, requestedQueries);
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await gotoApp(page, "/listings", ".listings-page");
+    await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
+
+    const sortFilter = page.getByRole("combobox", { name: "Sort listings" });
+    const modelHeadings = page.locator(".listing-card .model-heading");
+    const pageIndicator = page.locator(".pagination-indicator");
+
+    // Without a source currency the selector has no price choice at all, and the whole catalog keeps
+    // its default ID order.
+    await expect(sortFilter.locator("option")).toHaveText(baseSortLabels);
+    await expect(sortFilter).toHaveValue("");
+    await expect(page.locator(".result-count")).toHaveText("12 results");
+
+    await currencyFilter(page).selectOption("USD");
+    await expect(sortFilter.locator("option")).toHaveText([...baseSortLabels, priceOrderLabels.asc, priceOrderLabels.desc]);
+    await expect(page.locator(".result-count")).toHaveText("10 results");
+    await expect(page.locator(".listing-card .model-heading").first()).toHaveText("Tie A Long Range");
+
+    await sortFilter.selectOption("price-asc");
+    await expect(sortFilter).toHaveValue("price-asc");
+    await expect(sortFilter.locator("option:checked")).toHaveText(priceOrderLabels.asc);
+    const ascQuery = lastQuery(requestedQueries);
+    expect(ascQuery.get("sort"), "the ascending ordering travels under its own name").toBe("price-asc");
+    expect(ascQuery.get("currency"), "the ordering travels with the currency it compares inside of").toBe("USD");
+    await expect(page.locator(".result-count")).toHaveText("10 results");
+    await expect(pageIndicator).toHaveText("Page 1 of 2");
+    // 12000, 15000, 27500.50, then the three 30000 rows in ID order, then 40000 and 42000.
+    await expect(modelHeadings).toHaveText(usdAscendingHeadings);
+
+    await page.getByRole("button", { name: "Next", exact: true }).click();
+    await expect(pageIndicator).toHaveText("Page 2 of 2");
+    expect(lastQuery(requestedQueries).get("page")).toBe("2");
+    expect(lastQuery(requestedQueries).get("sort")).toBe("price-asc");
+    await expect(modelHeadings).toHaveText(["Third Style", "Highest S line"]);
+
+    await sortFilter.selectOption("price-desc");
+    await expect(sortFilter).toHaveValue("price-desc");
+    await expect(sortFilter.locator("option:checked")).toHaveText(priceOrderLabels.desc);
+    // The direction flips and the result set restarts on page 1; the tie keeps ID ascending.
+    await expect(pageIndicator).toHaveText("Page 1 of 2");
+    expect(lastQuery(requestedQueries).get("page")).toBe("1");
+    await expect(modelHeadings).toHaveText(usdDescendingHeadings);
+
+    // The same ordering inside another currency ranks that currency's own rows only. The 30000 EUR
+    // row never shares a position with the 30000 USD rows, and nothing is converted.
+    await currencyFilter(page).selectOption("EUR");
+    await expect(sortFilter, "the ordering survives a switch to another currency").toHaveValue("price-desc");
+    const eurQuery = lastQuery(requestedQueries);
+    expect(eurQuery.get("currency")).toBe("EUR");
+    expect(eurQuery.get("sort")).toBe("price-desc");
+    await expect(page.locator(".result-count")).toHaveText("2 results");
+    await expect(modelHeadings).toHaveText(["Euro Same City", "Euro Lowest Street"]);
+
+    // Clearing the currency takes the ordering with it: the selector returns to the default order,
+    // the price choices disappear, and the next request names neither.
+    await currencyFilter(page).selectOption("");
+    await expect(sortFilter).toHaveValue("");
+    await expect(sortFilter.locator("option")).toHaveText(baseSortLabels);
+    const clearedQuery = lastQuery(requestedQueries);
+    expect(clearedQuery.has("sort"), "no price ordering is requested without a currency").toBe(false);
+    expect(clearedQuery.has("currency")).toBe(false);
+    await expect(page.locator(".result-count")).toHaveText("12 results");
+    await expect(page.locator(".listing-card .model-heading").first()).toHaveText("Tie A Long Range");
+    expect(new URL(page.url()).pathname + new URL(page.url()).search).toBe("/listings");
+  });
+
+  test("removing the currency by chip or by Clear filters restores the default order and keeps unrelated state", async ({ page }) => {
+    const allListings = createPriceOrderingFixture();
+    const requestedQueries: string[] = [];
+    await mockFilterableListingsRoutes(page, allListings, requestedQueries);
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await gotoApp(page, "/listings?make=Tesla&bodyType=SUV&currency=USD&sort=price-asc", ".listings-page");
+    await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
+
+    const sortFilter = page.getByRole("combobox", { name: "Sort listings" });
+    await expect(sortFilter).toHaveValue("price-asc");
+    await expectChipTexts(page, ["Make: Tesla", "Body type: SUV", "Currency: USD"], "restored chips");
+
+    await chipRemoveButton(page, "Remove Currency filter: USD").click();
+    await expect(sortFilter, "the currency chip returns the ordering to the default order").toHaveValue("");
+    const chipQuery = lastQuery(requestedQueries);
+    expect(chipQuery.has("sort"), "no price ordering survives its currency").toBe(false);
+    expect(chipQuery.get("make")).toBe("Tesla");
+    expect(chipQuery.get("bodyType")).toBe("SUV");
+    await expectChipTexts(page, ["Make: Tesla", "Body type: SUV"], "unrelated chips survive the currency chip");
+    expect(new URL(page.url()).pathname + new URL(page.url()).search).toBe("/listings?make=Tesla&bodyType=SUV");
+
+    // The reset path: an applied price ordering goes back to the default order, while an ordering
+    // that does not compare amounts survives it.
+    await currencyFilter(page).selectOption("USD");
+    await sortFilter.selectOption("price-desc");
+    await expect(sortFilter).toHaveValue("price-desc");
+    await page.getByRole("button", { name: "Clear filters", exact: true }).click();
+    await expect(sortFilter, "Clear filters returns a price ordering to the default order").toHaveValue("");
+    await expectChipTexts(page, [], "Clear filters cleared every applied filter");
+    expect(lastQuery(requestedQueries).has("sort")).toBe(false);
+
+    await sortFilter.selectOption("mileage-desc");
+    await currencyFilter(page).selectOption("USD");
+    await currencyFilter(page).selectOption("");
+    await expect(sortFilter, "a mileage ordering survives the currency").toHaveValue("mileage-desc");
+    expect(lastQuery(requestedQueries).get("sort")).toBe("mileage-desc");
+  });
+
+  test("a direct link that asks for a price ordering with no currency never requests one and canonicalizes the address bar", async ({ page }) => {
+    const allListings = createPriceOrderingFixture();
+    const requestedQueries: string[] = [];
+    await mockFilterableListingsRoutes(page, allListings, requestedQueries);
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    // An unrelated bound that keeps the whole 12-row catalog, so page 2 is a real page the link can
+    // legitimately ask for and survive, and only the currency-dependent ordering is dropped.
+    await gotoApp(page, "/listings?yearFrom=2018&sort=price-asc&page=2", ".listings-page");
+    await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
+
+    const sortFilter = page.getByRole("combobox", { name: "Sort listings" });
+    const request = lastQuery(requestedQueries);
+    expect(request.get("yearFrom"), "the unrelated filter is still applied").toBe("2018");
+    expect(request.get("page"), "the requested page is kept").toBe("2");
+    expect(request.has("sort"), "a price ordering never reaches the API without a currency").toBe(false);
+    expect(request.has("currency")).toBe(false);
+    await expect(page.locator(".pagination-indicator"), "the surviving page is the one on screen")
+      .toHaveText("Page 2 of 2");
+    await expect(sortFilter).toHaveValue("");
+    await expect(sortFilter.locator("option")).toHaveText(baseSortLabels);
+    expect(new URL(page.url()).pathname + new URL(page.url()).search)
+      .toBe("/listings?yearFrom=2018&page=2");
+  });
+
+  test("390px price ordering keeps the selector in the viewport, reorders the cards, and leaves no overflow", async ({ page }) => {
+    const allListings = createPriceOrderingFixture();
+    const requestedQueries: string[] = [];
+    await mockFilterableListingsRoutes(page, allListings, requestedQueries);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await gotoApp(page, "/listings", ".listings-page");
+    await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
+
+    const sortFilter = page.getByRole("combobox", { name: "Sort listings" });
+    const bounds = await sortFilter.boundingBox();
+    expect(bounds, "sort selector is laid out at 390px").not.toBeNull();
+    expect(bounds!.x).toBeGreaterThanOrEqual(0);
+    expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(390);
+
+    await selectCurrency(page, "USD");
+    await sortFilter.selectOption("price-asc");
+    await expect(sortFilter.locator("option:checked")).toHaveText(priceOrderLabels.asc);
+    await expect(page.locator(".listing-card .model-heading").first()).toHaveText("Lowest Base");
+    expect(await page.evaluate(() => Math.max(0, document.documentElement.scrollWidth - window.innerWidth)),
+      "price ordering horizontal overflow at 390px").toBe(0);
+
+    await sortFilter.selectOption("price-desc");
+    await expect(sortFilter.locator("option:checked")).toHaveText(priceOrderLabels.desc);
+    await expect(page.locator(".listing-card .model-heading").first()).toHaveText("Highest S line");
+    expect(await page.evaluate(() => Math.max(0, document.documentElement.scrollWidth - window.innerWidth)),
+      "price ordering horizontal overflow at 390px").toBe(0);
+  });
+
+  test("price ordering choices are localized and stay in bounds for EN, UK, and RU at 390, 768, and 1440px", async ({ page }) => {
+    const allListings = createPriceOrderingFixture();
+    await mockFilterableListingsRoutes(page, allListings, []);
+
+    const locales = [
+      {
+        label: "en", preferences: DEFAULT_PREFERENCES, apply: "Show results",
+        sort: "Sort listings",
+        base: baseSortLabels,
+        asc: priceOrderLabels.asc,
+        desc: priceOrderLabels.desc,
+        removeCurrency: "Remove Currency filter: USD",
+      },
+      {
+        label: "uk", preferences: { Language: "uk", RegionalFormat: "uk-UA", CurrencyCode: "UAH" },
+        apply: "Показати результати",
+        sort: "Сортування оголошень",
+        base: ["Порядок за замовчуванням", "Новіші спочатку", "Старіші спочатку", "Менший пробіг спочатку", "Більший пробіг спочатку"],
+        asc: "Менша ціна спочатку",
+        desc: "Більша ціна спочатку",
+        removeCurrency: "Видалити фільтр «Валюта»: USD",
+      },
+      {
+        label: "ru", preferences: { Language: "ru", RegionalFormat: "ru-RU", CurrencyCode: "UAH" },
+        apply: "Показать результаты",
+        sort: "Сортировка объявлений",
+        base: ["Порядок по умолчанию", "Новые сначала", "Старые сначала", "Меньший пробег сначала", "Больший пробег сначала"],
+        asc: "Меньшая цена сначала",
+        desc: "Большая цена сначала",
+        removeCurrency: "Удалить фильтр «Валюта»: USD",
+      },
+    ];
+
+    for (const locale of locales) {
+      for (const viewportSize of [{ width: 390, height: 844 }, { width: 768, height: 900 }, { width: 1440, height: 900 }]) {
+        await page.setViewportSize(viewportSize);
+        await gotoApp(page, "/listings", ".listings-page");
+        await seedPreferences(page, locale.preferences, ".listings-page");
+        const width = viewportSize.width;
+        const sortFilter = page.getByRole("combobox", { name: locale.sort });
+
+        await expect(sortFilter, `${locale.label} sort name at ${width}px`)
+          .toHaveAccessibleName(locale.sort);
+        await expect(sortFilter.locator("option"), `${locale.label} no price choice without a currency at ${width}px`)
+          .toHaveText(locale.base);
+
+        await selectCurrency(page, "USD", locale.apply);
+        await expect(sortFilter.locator("option"), `${locale.label} localized price choices at ${width}px`)
+          .toHaveText([...locale.base, locale.asc, locale.desc]);
+
+        // Selected state: both directions are chosen, read back, and measured.
+        for (const direction of [{ value: "price-asc", option: locale.asc }, { value: "price-desc", option: locale.desc }]) {
+          await sortFilter.selectOption(direction.value);
+          await expect(sortFilter, `${locale.label} ${direction.value} at ${width}px`).toHaveValue(direction.value);
+          await expect(sortFilter.locator("option:checked"), `${locale.label} ${direction.value} label at ${width}px`)
+            .toHaveText(direction.option);
+
+          const box = await sortFilter.boundingBox();
+          expect(box, `${locale.label} sort bounds after ${direction.value} at ${width}px`).not.toBeNull();
+          expect(box!.x, `${locale.label} sort left edge after ${direction.value} at ${width}px`)
+            .toBeGreaterThanOrEqual(0);
+          expect(Math.ceil(box!.x + box!.width), `${locale.label} sort right edge after ${direction.value} at ${width}px`)
+            .toBeLessThanOrEqual(width);
+          await sortFilter.scrollIntoViewIfNeeded();
+          const owner = await page.evaluate(() => {
+            const element = document.querySelector("#listings-sort-filter");
+            if (element === null) {
+              return null;
+            }
+
+            const box = element.getBoundingClientRect();
+            const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+            return hit === null ? null : hit.closest("#listings-sort-filter") !== null;
+          });
+          expect(owner, `${locale.label} sort is hit-testable after ${direction.value} at ${width}px`).toBe(true);
+
+          await page.screenshot({
+            path: `e2e-artifacts/price-sort-${direction.value}-${locale.label}-${width}.png`,
+            fullPage: true,
+          });
+        }
+
+        const overflow = await page.evaluate(() => Math.max(0, document.documentElement.scrollWidth - window.innerWidth));
+        expect(overflow, `${locale.label} horizontal overflow after price sort at ${width}px`).toBe(0);
+
+        // Removing the currency through its chip returns the selector to the localized default order
+        // and takes both price choices out of it.
+        await chipRemoveButton(page, locale.removeCurrency).click();
+        await expect(sortFilter, `${locale.label} default order restored at ${width}px`).toHaveValue("");
+        await expect(sortFilter.locator("option"), `${locale.label} price choices withdrawn at ${width}px`)
+          .toHaveText(locale.base);
+
+        await page.screenshot({
+          path: `e2e-artifacts/price-sort-restored-${locale.label}-${width}.png`,
+          fullPage: true,
+        });
       }
     }
   });

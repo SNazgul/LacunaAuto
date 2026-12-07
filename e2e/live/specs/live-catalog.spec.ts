@@ -1,8 +1,9 @@
 // Live catalog regressions over the real path: Chromium -> Web host proxy -> API -> isolated
 // PostgreSQL. These are the cases the mocked suite cannot prove: that the published-only predicate
 // is applied before the count and the page window, that a price bound is a comparison inside the one
-// source currency it is paired with, that a facet option list is built from published rows only, and
-// that a composed listings link survives a real reload, browser history, and a details round trip.
+// source currency it is paired with, that a price ordering ranks only the rows that currency and
+// those predicates kept, that a facet option list is built from published rows only, and that a
+// composed listings link survives a real reload, browser history, and a details round trip.
 //
 // Every expectation is derived from live/live-catalog.ts, which is the same catalog the harness wrote
 // into the isolated database and verified through the Web proxy before this file was allowed to run.
@@ -14,6 +15,8 @@ import {
   COMPOSED_FILTER,
   LIVE_MAX_PAGE_SIZE,
   LIVE_PAGE_SIZE,
+  PRICE_ORDER_FILTER,
+  byIdOrder,
   composedFilterUrl,
   expectedCurrencyOptions,
   expectedLocationOptions,
@@ -23,6 +26,7 @@ import {
   idsOf,
   liveCatalogSummary,
   pageSlice,
+  priceOrderUrl,
   publishedRows,
   totalPages,
   unpublishedRows,
@@ -95,6 +99,8 @@ const detailsBackButton = (page: Page): Locator => page.locator(".details-header
 const notFoundNotice = (page: Page): Locator => page.locator(".not-found");
 const pageButton = (page: Page, name: "Next" | "Previous"): Locator =>
   page.getByRole("button", { name, exact: true });
+const chipRemoveButton = (page: Page, accessibleName: string): Locator =>
+  page.getByRole("button", { name: accessibleName, exact: true });
 
 // ---------------------------------------------------------------------------------------------
 // Readiness and observable state
@@ -271,6 +277,22 @@ const trackPagedRequests = (page: Page): string[] => {
 };
 
 const queryOf = (queries: string[]): URLSearchParams => new URLSearchParams(queries.at(-1) ?? "");
+
+// The status of every /api/listings/page response the running screen really received. A screen that
+// builds an invalid request (a price ordering with no currency, for example) shows up here as a 400
+// the visitor would have seen, so a case can prove the browser never produced one.
+const trackPagedResponseStatuses = (page: Page): number[] => {
+  const webOrigin = new URL(liveWebOrigin()).origin;
+  const statuses: number[] = [];
+  page.on("response", response => {
+    const url = new URL(response.url());
+    if (url.origin === webOrigin && url.pathname === "/api/listings/page") {
+      statuses.push(response.status());
+    }
+  });
+
+  return statuses;
+};
 
 const appliedUrl = (page: Page): string => {
   const url = new URL(page.url());
@@ -804,5 +826,322 @@ test.describe("Live unpublished rows", () => {
     await gotoLiveListings(page, "/listings");
     await selectBodyType(page, emptyBodyType as string);
     await expectNoResults(page, `body type ${emptyBodyType} has no published row`);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// Case 6: source-currency price ordering through the real controls
+// ---------------------------------------------------------------------------------------------
+
+// The sort selector's options exactly as the pinned en-US live run renders them. The two price
+// choices are the pair the screen adds only while a source currency is applied.
+const BASE_SORT_LABELS = [
+  "Default order",
+  "Newest first",
+  "Oldest first",
+  "Lowest mileage first",
+  "Highest mileage first",
+];
+const PRICE_SORT_LABELS = ["Lowest price first", "Highest price first"];
+
+// The rows this case composes through the controls, and the equal-amount pair the tie-breaker has
+// to keep in ID order in both directions: 6 and 9009 both hold 55000.00 USD.
+const TIED_PRICE_IDS = [6, 9009];
+
+test.describe("Live source-currency price ordering", () => {
+  for (const viewport of VIEWPORTS) {
+    test(`a price ordering ranks only the rows its own currency and filters kept at ${viewport.width}px (${viewport.layout})`, async ({ page }) => {
+      test.setTimeout(300_000);
+      await page.setViewportSize({ width: viewport.width, height: viewport.height });
+      const queries = trackPagedRequests(page);
+      const statuses = trackPagedResponseStatuses(page);
+      const sort = sortFilter(page);
+      const composedWithoutBounds = `/listings?bodyType=${PRICE_ORDER_FILTER.bodyType}&currency=${PRICE_ORDER_FILTER.currency}`;
+
+      await gotoLiveListings(page, "/listings");
+
+      // Nothing is applied yet, so the selector offers no price ordering at all and the catalog keeps
+      // the API's default ID order. A price ordering can never be requested from this state.
+      await expect(sort, "the default order is selected without a currency").toHaveValue("");
+      await expect(sort.locator("option"), "no price choice exists without a currency").toHaveText(BASE_SORT_LABELS);
+      await expectWindow(page, filterPublished({}), 1, "the unfiltered live catalog");
+
+      // The unrelated half of the composed state, then the currency, both through the real controls.
+      await selectBodyType(page, PRICE_ORDER_FILTER.bodyType);
+      await selectCurrency(page, PRICE_ORDER_FILTER.currency);
+      await expectAppliedUrl(page, composedWithoutBounds, "body type and currency are the applied link");
+      await expectWindow(
+        page,
+        filterPublished({ bodyType: PRICE_ORDER_FILTER.bodyType, currency: PRICE_ORDER_FILTER.currency }),
+        1,
+        "the body type inside the applied currency, before any bound");
+
+      // Applying a currency is what makes the two price directions available in the same selector.
+      await expect(sort.locator("option"), "the applied currency offers both price choices")
+        .toHaveText([...BASE_SORT_LABELS, ...PRICE_SORT_LABELS]);
+
+      // The bounds cut off both ends of this currency's own price range. They are committed before
+      // any ordering, so the ordering can only ever rank what the predicates already kept.
+      await commitPriceBound(page, "from", PRICE_ORDER_FILTER.priceFrom);
+      await commitPriceBound(page, "to", PRICE_ORDER_FILTER.priceTo);
+      const boundedIds = idsOf(filterPublished(PRICE_ORDER_FILTER));
+      await expectAppliedUrl(
+        page,
+        `${composedWithoutBounds}&priceFrom=${PRICE_ORDER_FILTER.priceFrom}&priceTo=${PRICE_ORDER_FILTER.priceTo}`,
+        "both bounds are in the applied link");
+      await expectChipTexts(page, [
+        `Body type: ${PRICE_ORDER_FILTER.bodyType}`,
+        `Currency: ${PRICE_ORDER_FILTER.currency}`,
+        `Price from: ${PRICE_ORDER_FILTER.priceFrom}`,
+        `Price to: ${PRICE_ORDER_FILTER.priceTo}`,
+      ], "the composed filter chips");
+      await expectWindow(page, filterPublished(PRICE_ORDER_FILTER), 1, "the filtered set before any price ordering");
+      expect(boundedIds, "the fixture holds the first equal-amount row inside the bounds").toContain(TIED_PRICE_IDS[0]);
+      expect(boundedIds, "the fixture holds the second equal-amount row inside the bounds").toContain(TIED_PRICE_IDS[1]);
+
+      // Ascending. 9002 is the row on the applied lower bound, so it leads; 9001 (18000 USD) is the
+      // cheapest published row this body type and currency has at all, and the bound still excludes
+      // it — the ordering never re-admits a filtered-out amount.
+      const ascending = filterPublished({ ...PRICE_ORDER_FILTER, sort: "price-asc" });
+      expect(ascending.length, "the ordered set crosses a real page boundary").toBeGreaterThan(LIVE_PAGE_SIZE);
+      await sort.selectOption("price-asc");
+      await settle(page, "the ascending price ordering was applied");
+      await expect(sort, "the selector holds the ascending ordering").toHaveValue("price-asc");
+      await expectAppliedUrl(page, priceOrderUrl("price-asc"), "the ascending ordering is in the applied link");
+      await expectWindow(page, ascending, 1, "the ascending ordering on the first page");
+      expect(ascending[0].id, "the ordering starts on the applied lower bound").toBe(9002);
+      const ascendingIds = idsOf(ascending);
+      expect(ascendingIds, "the row below the applied bound is not re-admitted by the ordering").not.toContain(9001);
+      expect(ascendingIds, "the row above the applied bound is not re-admitted by the ordering").not.toContain(9010);
+      expect(ascendingIds, "the body type predicate is applied before the ordering").not.toContain(9011);
+      expect(ascendingIds, "the same amount in another currency never joins this ordering").not.toContain(9013);
+      expect(ascendingIds, "an unpublished row never joins the ordering").not.toContain(9017);
+
+      const ascendingRequest = queryOf(queries);
+      expect(ascendingRequest.get("sort"), "the ordering reaches the API under its own name").toBe("price-asc");
+      expect(ascendingRequest.get("currency"), "the ordering travels with the currency it compares inside of")
+        .toBe(PRICE_ORDER_FILTER.currency);
+      expect(ascendingRequest.get("page"), "choosing a direction restarts the result set on page 1").toBe("1");
+
+      // The equal amounts land on the second window in this direction, so the tie-breaker is checked
+      // across a real page boundary rather than next to each other.
+      await goToPage(page, "Next");
+      await expectAppliedUrl(page, priceOrderUrl("price-asc", 2), "the applied link names the second ordered page");
+      await expectWindow(page, ascending, 2, "the ascending ordering on the second page");
+      expect(idsOf(pageSlice(ascending, 2)), "equal amounts keep ID ascending across the page boundary")
+        .toEqual(TIED_PRICE_IDS);
+      await expect(pageButton(page, "Next"), "the last ordered page disables Next").toBeDisabled();
+
+      // Descending. The amounts flip, the tie does not: 6 still precedes 9009.
+      const descending = filterPublished({ ...PRICE_ORDER_FILTER, sort: "price-desc" });
+      await sort.selectOption("price-desc");
+      await settle(page, "the descending price ordering was applied");
+      await expect(sort, "the selector holds the descending ordering").toHaveValue("price-desc");
+      await expectAppliedUrl(page, priceOrderUrl("price-desc"), "the direction change returns to the page-less link");
+      await expectWindow(page, descending, 1, "the descending ordering on the first page");
+      expect(descending[0].id, "the ordering starts at the highest amount the filters kept").toBe(TIED_PRICE_IDS[0]);
+      expect(idsOf(descending).slice(0, 2), "equal amounts keep ID ascending in this direction too")
+        .toEqual(TIED_PRICE_IDS);
+      expect(idsOf(pageSlice(descending, 2)), "the descending tail is the bounded low end")
+        .toEqual([9003, 9002]);
+      await goToPage(page, "Next");
+      await expectAppliedUrl(page, priceOrderUrl("price-desc", 2), "the applied link names the descending second page");
+      await expectWindow(page, descending, 2, "the descending ordering on the second page");
+      await goToPage(page, "Previous");
+      await expectWindow(page, descending, 1, "the descending ordering after Previous");
+
+      // Removing the currency through its chip takes everything that only meant something inside it:
+      // both bounds and the price ordering go, the unrelated body type stays, and the result set
+      // returns to page 1 with the default ordering.
+      await chipRemoveButton(page, "Remove Currency filter: USD").click();
+      await settle(page, "the currency chip was removed");
+      await expect(sort, "a price ordering does not outlive its currency").toHaveValue("");
+      await expect(sort.locator("option"), "the price choices leave with the currency").toHaveText(BASE_SORT_LABELS);
+      await expectAppliedUrl(page, `/listings?bodyType=${PRICE_ORDER_FILTER.bodyType}`, "the applied link keeps only the unrelated filter");
+      await expectChipTexts(page, [`Body type: ${PRICE_ORDER_FILTER.bodyType}`], "only the unrelated filter keeps a chip");
+      await expect(priceFromInput(page), "the lower bound is inert again without a currency").toBeDisabled();
+      await expect(priceToInput(page), "the upper bound is inert again without a currency").toBeDisabled();
+      await expectWindow(page, filterPublished({ bodyType: PRICE_ORDER_FILTER.bodyType }), 1, "the body type alone, back on page 1");
+      const releasedRequest = queryOf(queries);
+      expect(releasedRequest.has("sort"), "no price ordering is requested without a currency").toBe(false);
+      expect(releasedRequest.has("currency"), "the currency is gone from the request").toBe(false);
+      expect(releasedRequest.has("priceFrom"), "the lower bound went with it").toBe(false);
+      expect(releasedRequest.has("priceTo"), "the upper bound went with it").toBe(false);
+      expect(releasedRequest.get("bodyType"), "the unrelated filter survives").toBe(PRICE_ORDER_FILTER.bodyType);
+      expect(releasedRequest.get("page"), "removing the currency returns to page 1").toBe("1");
+
+      // The whole browse asked for a price ordering three times and never once asked for one without
+      // a currency, so the API's 400 was never reached from the screen.
+      await expect.poll(() => statuses.filter(status => status !== 200), {
+        message: "every listings request this browse issued was answered with 200",
+        timeout: 20_000,
+      }).toEqual([]);
+    });
+
+    test(`a link that asks for a price ordering with no currency is canonicalized instead of requested at ${viewport.width}px (${viewport.layout})`, async ({ page }) => {
+      test.setTimeout(240_000);
+      await page.setViewportSize({ width: viewport.width, height: viewport.height });
+      const queries = trackPagedRequests(page);
+      const statuses = trackPagedResponseStatuses(page);
+      const sort = sortFilter(page);
+
+      // A hand-written or stale link: a price ordering and price bounds name no currency, and a page
+      // is asked for beyond the first. None of the currency-dependent values may be forwarded.
+      await gotoLiveListings(page, "/listings?bodyType=SUV&priceFrom=20000&priceTo=60000&sort=price-asc&page=2");
+
+      await expectAppliedUrl(page, "/listings?bodyType=SUV&page=2", "the link is rewritten to the state that is really applied");
+      await expect(sort, "the price ordering is not restored without its currency").toHaveValue("");
+      await expect(sort.locator("option"), "no price choice appears without a currency").toHaveText(BASE_SORT_LABELS);
+      await expectChipTexts(page, ["Body type: SUV"], "only the independent filter counts as applied");
+      await expect(priceFromInput(page), "the dependent lower bound was dropped").toBeDisabled();
+      await expect(priceToInput(page), "the dependent upper bound was dropped").toBeDisabled();
+
+      const suvRows = filterPublished({ bodyType: "SUV" });
+      await expectWindow(page, suvRows, 2, "the restored page is the one the link asked for");
+      const restoredRequest = queryOf(queries);
+      expect(restoredRequest.has("sort"), "a price ordering never reaches the API without a currency").toBe(false);
+      expect(restoredRequest.has("currency"), "no currency is invented").toBe(false);
+      expect(restoredRequest.has("priceFrom"), "a bound without its currency is dropped").toBe(false);
+      expect(restoredRequest.has("priceTo"), "a bound without its currency is dropped").toBe(false);
+      expect(restoredRequest.get("bodyType"), "the independent filter is applied as it arrived").toBe("SUV");
+      expect(restoredRequest.get("page"), "the requested page is kept").toBe("2");
+      expect(await optionLabelsOf(sort), "the selector still offers only the currency-independent orderings")
+        .toEqual(BASE_SORT_LABELS);
+      expect(statuses.filter(status => status !== 200), "the restored browse asked for nothing the API would reject")
+        .toEqual([]);
+    });
+  }
+});
+
+// ---------------------------------------------------------------------------------------------
+// Case 7: the price-ordering contract on the paged route, read through the Web host
+// ---------------------------------------------------------------------------------------------
+
+test.describe("Live price ordering contract", () => {
+  test("the paged route orders each currency's own amounts and rejects a price ordering with no currency", async ({ request }) => {
+    test.setTimeout(240_000);
+
+    type PagedResponse = {
+      totalCount: number;
+      page: number;
+      pageSize: number;
+      totalPages: number;
+      items: { id: number; price: number; originalCurrencyCode: string }[];
+    };
+
+    // Read through the same Web host the browser uses. The page size is the API's own maximum, so one
+    // request returns the whole ordered set instead of a window of it.
+    const readPaged = async (filterQuery: string): Promise<PagedResponse> => {
+      const response = await request.get(
+        absoluteLiveUrl(`/api/listings/page?${filterQuery}&page=1&pageSize=${LIVE_MAX_PAGE_SIZE}`));
+      expect(response.status(), `the paged route answers '${filterQuery}' through the Web host`).toBe(200);
+      return await response.json();
+    };
+
+    const idsIn = (page: PagedResponse): number[] => page.items.map(item => item.id);
+    const pricesIn = (page: PagedResponse): number[] => page.items.map(item => item.price);
+
+    // Ascending over the whole USD catalog: exactly the fixture's ordering, one currency only, with
+    // the equal 55000.00 pair kept ID ascending.
+    const expectedUsdAscending = filterPublished({ currency: "USD", sort: "price-asc" });
+    const usdAscending = await readPaged("currency=USD&sort=price-asc");
+    expect(usdAscending.totalCount, "the ordered count covers only the requested currency")
+      .toBe(expectedUsdAscending.length);
+    expect(idsIn(usdAscending), "every USD row comes back in ascending amount order")
+      .toEqual(idsOf(expectedUsdAscending));
+    expect(pricesIn(usdAscending), "the returned amounts never increase and then decrease")
+      .toEqual([...pricesIn(usdAscending)].sort((left, right) => left - right));
+    expect(usdAscending.items.map(item => item.originalCurrencyCode), "no other currency is ordered with these amounts")
+      .toEqual(expectedUsdAscending.map(() => "USD"));
+    expect(usdAscending.items.filter(item => item.price === 55000).map(item => item.id), "equal amounts keep ID ascending")
+      .toEqual(TIED_PRICE_IDS);
+    expect(idsIn(usdAscending), "the 25000 EUR row never joins a USD ordering").not.toContain(9013);
+    expect(idsIn(usdAscending), "the unpublished row never joins the ordering").not.toContain(9017);
+
+    // Descending over the same catalog: the amounts flip and the tie does not.
+    const usdDescending = await readPaged("currency=USD&sort=price-desc");
+    expect(idsIn(usdDescending), "the descending ordering is the same rows in the opposite amount order")
+      .toEqual(idsOf(filterPublished({ currency: "USD", sort: "price-desc" })));
+    expect(pricesIn(usdDescending), "the returned amounts never decrease and then increase")
+      .toEqual([...pricesIn(usdDescending)].sort((left, right) => right - left));
+    expect(usdDescending.items.filter(item => item.price === 55000).map(item => item.id), "the tie is ID ascending here too")
+      .toEqual(TIED_PRICE_IDS);
+
+    // The same numbers, the same direction, another currency: a different set entirely, ranked by its
+    // own stored amounts. Nothing is converted between the two requests.
+    const expectedEur = filterPublished({ currency: "EUR", sort: "price-asc" });
+    const eurAscending = await readPaged("currency=EUR&sort=price-asc");
+    expect(idsIn(eurAscending), "the EUR catalog is ordered by its own amounts").toEqual(idsOf(expectedEur));
+    expect(expectedEur[0].id, "the row that sits mid-range in USD leads the EUR ordering").toBe(9013);
+    expect(idsIn(eurAscending), "no USD amount joins a EUR ordering").not.toContain(9002);
+
+    // The ordered set is windowed, not truncated: each page holds its own slice of the ordering and a
+    // page past the end stays an empty window over the same totals.
+    for (let pageNumber = 1; pageNumber <= totalPages(expectedUsdAscending.length); pageNumber += 1) {
+      const windowResponse = await request.get(
+        absoluteLiveUrl(`/api/listings/page?currency=USD&sort=price-asc&page=${pageNumber}&pageSize=${LIVE_PAGE_SIZE}`));
+      expect(windowResponse.status(), `ordered page ${pageNumber} is answered`).toBe(200);
+      const orderedWindow = await windowResponse.json();
+      expect(orderedWindow.items.map((item: { id: number }) => item.id), `ordered page ${pageNumber} holds its own slice`)
+        .toEqual(idsOf(pageSlice(expectedUsdAscending, pageNumber)));
+      expect(orderedWindow.totalCount, `ordered page ${pageNumber} reports the filtered total`).toBe(expectedUsdAscending.length);
+      expect(orderedWindow.totalPages, `ordered page ${pageNumber} reports the ordered page count`)
+        .toBe(totalPages(expectedUsdAscending.length));
+    }
+
+    const beyondLastPage = await request.get(
+      absoluteLiveUrl(`/api/listings/page?currency=USD&sort=price-asc&page=${totalPages(expectedUsdAscending.length) + 1}&pageSize=${LIVE_PAGE_SIZE}`));
+    expect(beyondLastPage.status(), "a page past the ordered catalog is still a valid page").toBe(200);
+    const beyondBody = await beyondLastPage.json();
+    expect(beyondBody.items, "the page past the end holds no card").toEqual([]);
+    expect(beyondBody.totalCount, "the page past the end keeps the ordered total").toBe(expectedUsdAscending.length);
+
+    // Every predicate runs before the ordering, and the ordering runs before the window: the composed
+    // request the browser applies is answered with exactly the rows the predicates kept, ordered.
+    for (const sort of ["price-asc", "price-desc"]) {
+      const composed = await readPaged(
+        `bodyType=${PRICE_ORDER_FILTER.bodyType}&currency=${PRICE_ORDER_FILTER.currency}` +
+        `&priceFrom=${PRICE_ORDER_FILTER.priceFrom}&priceTo=${PRICE_ORDER_FILTER.priceTo}&sort=${sort}`);
+      expect(idsIn(composed), `the composed ordering (${sort}) ranks only the filtered rows`)
+        .toEqual(idsOf(filterPublished({ ...PRICE_ORDER_FILTER, sort })));
+      expect(composed.totalCount, `the composed ordering (${sort}) counts the filtered rows`).toBe(composed.items.length);
+      expect(idsIn(composed), `the composed ordering (${sort}) excludes the bounded-out rows`)
+        .toEqual(expect.not.arrayContaining([9001, 9010, 9013, 9017]));
+    }
+
+    // Only the exact names are a price ordering. An unsupported spelling keeps the default ID order
+    // and brings no currency requirement along with it.
+    const unsupportedSort = await readPaged("sort=price-ascending");
+    expect(idsIn(unsupportedSort), "an unsupported sort keeps the default ID order")
+      .toEqual(idsOf(byIdOrder(publishedRows())));
+
+    // A price ordering with an absent, empty, or blank currency is a bad request, and the Web host
+    // passes the API's ProblemDetails through unchanged rather than answering something else.
+    for (const invalidQuery of [
+      "sort=price-asc",
+      "sort=price-desc",
+      "sort=price-asc&currency=",
+      "sort=price-desc&currency=%20%20",
+      "sort=%20price-asc%20",
+    ]) {
+      const response = await request.get(
+        absoluteLiveUrl(`/api/listings/page?${invalidQuery}&page=1&pageSize=${LIVE_PAGE_SIZE}`));
+      expect(response.status(), `the Web host answers 400 for '${invalidQuery}'`).toBe(400);
+      expect(response.headers()["content-type"], `the answer to '${invalidQuery}' is a problem document`)
+        .toContain("application/problem+json");
+      const problem = await response.json();
+      expect(problem.title, `the established listings-filter title reaches the caller for '${invalidQuery}'`)
+        .toBe("Invalid listings filters.");
+      expect(problem.detail, `the answer names the missing currency for '${invalidQuery}'`)
+        .toBe("Query parameter 'currency' is required when 'sort' requests price ordering.");
+      expect(typeof problem.traceId, `the problem carries a traceId for '${invalidQuery}'`).toBe("string");
+      expect(String(problem.traceId).length, `the traceId is not empty for '${invalidQuery}'`).toBeGreaterThan(0);
+    }
+
+    // The ordering never changes what the screen shows for an amount: each row keeps its own source
+    // currency, so a sorted page and an unsorted one carry the same amounts.
+    const unsortedUsd = await readPaged("currency=USD");
+    expect(pricesIn(unsortedUsd).sort((left, right) => left - right), "ordering reorders rows without touching amounts")
+      .toEqual(pricesIn(usdAscending));
   });
 });

@@ -19,6 +19,11 @@ public sealed class ListingsAppliedUrlTests : IDisposable
 {
     private const string _baseUri = "http://localhost:5133/";
 
+    // The sort selector's request values with and without the two price directions, which the screen
+    // offers only while a source currency is applied.
+    private static readonly string[] _sortOptionsWithoutPrice = ["", "year-desc", "year-asc", "mileage-asc", "mileage-desc"];
+    private static readonly string[] _sortOptionsWithPrice = ["", "year-desc", "year-asc", "mileage-asc", "mileage-desc", "price-asc", "price-desc"];
+
     private readonly BunitContext _context;
     private readonly ListingsBrowseState _browseState = new();
     private readonly List<string> _pageQueries = [];
@@ -352,6 +357,222 @@ public sealed class ListingsAppliedUrlTests : IDisposable
         Assert.Equal("/listings", new ListingsBrowseState().ReturnUrl);
     }
 
+    // A price ordering is offered only while a source currency is applied, exactly like the price
+    // fields are, so the selector can never show a choice the screen is not allowed to request.
+    [Fact]
+    public async Task SortSelector_OfferPriceChoicesOnlyWhileACurrencyIsApplied()
+    {
+        Setup("http://localhost:5133/listings");
+        var cut = await RenderListingsAsync();
+
+        Assert.Equal(_sortOptionsWithoutPrice, SortOptionValues(cut));
+
+        await cut.Find("#listings-currency-filter").TriggerEventAsync("onchange", new ChangeEventArgs { Value = "EUR" });
+        await WaitUntilIdleAsync(cut);
+        Assert.Equal(_sortOptionsWithPrice, SortOptionValues(cut));
+
+        await cut.Find("#listings-currency-filter").TriggerEventAsync("onchange", new ChangeEventArgs { Value = "" });
+        await WaitUntilIdleAsync(cut);
+        Assert.Equal(_sortOptionsWithoutPrice, SortOptionValues(cut));
+    }
+
+    // A link that names a price ordering together with its currency restores both: the first request
+    // is that ordering, and the selector shows the choice the link named.
+    [Fact]
+    public async Task Link_WithCurrencyAndPriceSortRequestsThatOrderingAndShowsIt()
+    {
+        Setup("http://localhost:5133/listings?bodyType=SUV&currency=EUR&sort=price-desc&page=3");
+        var cut = await RenderListingsAsync();
+
+        Assert.Single(_pageQueries);
+        var query = Query(_pageQueries[0]);
+        Assert.Equal("SUV", Param(query, "bodyType"));
+        Assert.Equal("EUR", Param(query, "currency"));
+        Assert.Equal("price-desc", Param(query, "sort"));
+        Assert.Equal("3", Param(query, "page"));
+
+        Assert.Equal("EUR", Value(cut, "#listings-currency-filter"));
+        Assert.Equal("price-desc", Value(cut, "#listings-sort-filter"));
+        Assert.Equal(_sortOptionsWithPrice, SortOptionValues(cut));
+        Assert.Empty(Navigations());
+    }
+
+    // A hand-written or stale link that asks for a price ordering with no currency never becomes the
+    // request the API must reject: the ordering is dropped, the selector shows the default order, and
+    // the address bar is rewritten to the state the screen really applies.
+    [Theory]
+    [InlineData("http://localhost:5133/listings?make=Tesla&sort=price-asc&page=2", "/listings?make=Tesla&page=2")]
+    [InlineData("http://localhost:5133/listings?sort=price-desc&currency=", "/listings")]
+    [InlineData("http://localhost:5133/listings?sort=price-desc&currency=EU", "/listings")]
+    public async Task Link_WithPriceSortButNoUsableCurrencyDropsTheSortAndCanonicalizesTheUrl(
+        string initialUrl, string expectedUrl)
+    {
+        Setup(initialUrl);
+        var cut = await RenderListingsAsync();
+
+        Assert.Single(_pageQueries);
+        Assert.False(Query(_pageQueries[0]).ContainsKey("sort"));
+        Assert.False(Query(_pageQueries[0]).ContainsKey("currency"));
+        Assert.Equal("", Value(cut, "#listings-sort-filter"));
+        Assert.Equal(_sortOptionsWithoutPrice, SortOptionValues(cut));
+        Assert.Equal([new NavigationWrite(expectedUrl, Replace: true)], NavigationWrites());
+    }
+
+    // Choosing either price direction is one applied change: every other applied filter keeps its
+    // value, the result set restarts on page 1, and the link describes both the ordering and the
+    // currency it belongs to.
+    [Theory]
+    [InlineData("price-asc")]
+    [InlineData("price-desc")]
+    public async Task PriceSortChange_KeepsEveryOtherAppliedFilterAndRestartsOnPageOne(string sort)
+    {
+        Setup("http://localhost:5133/listings?bodyType=SUV&currency=EUR&priceFrom=20000");
+        var cut = await RenderListingsAsync();
+
+        cut.Find("button.pagination-button:last-of-type").Click();
+        await WaitUntilIdleAsync(cut);
+        Assert.Equal("/listings?bodyType=SUV&currency=EUR&priceFrom=20000&page=2", Navigations()[^1]);
+
+        await cut.Find("#listings-sort-filter").TriggerEventAsync("onchange", new ChangeEventArgs { Value = sort });
+        await WaitUntilIdleAsync(cut);
+
+        Assert.Equal($"/listings?bodyType=SUV&currency=EUR&priceFrom=20000&sort={sort}", Navigations()[^1]);
+        var request = Query(LastPageQuery());
+        Assert.Equal("SUV", Param(request, "bodyType"));
+        Assert.Equal("EUR", Param(request, "currency"));
+        Assert.Equal("20000", Param(request, "priceFrom"));
+        Assert.Equal(sort, Param(request, "sort"));
+        Assert.Equal("1", Param(request, "page"));
+        Assert.Equal(sort, Value(cut, "#listings-sort-filter"));
+    }
+
+    // Clearing the currency takes the price ordering with it, because the ordering has nothing left to
+    // compare inside of, and keeps every unrelated applied filter on page 1. An ordering that does not
+    // compare amounts survives the same change untouched.
+    [Theory]
+    [InlineData("price-asc", "")]
+    [InlineData("price-desc", "")]
+    [InlineData("mileage-desc", "mileage-desc")]
+    [InlineData("year-desc", "year-desc")]
+    public async Task ClearingTheCurrencySelector_RestoresTheDefaultSortOnlyForAPriceOrdering(
+        string sort, string expectedSort)
+    {
+        Setup($"http://localhost:5133/listings?bodyType=SUV&currency=EUR&priceFrom=20000&sort={sort}");
+        var cut = await RenderListingsAsync();
+        Assert.Equal(sort, Value(cut, "#listings-sort-filter"));
+
+        await cut.Find("#listings-currency-filter").TriggerEventAsync("onchange", new ChangeEventArgs { Value = "" });
+        await WaitUntilIdleAsync(cut);
+
+        Assert.Equal(expectedSort, Value(cut, "#listings-sort-filter"));
+        Assert.Equal(_sortOptionsWithoutPrice, SortOptionValues(cut));
+        var request = Query(LastPageQuery());
+        Assert.Equal("SUV", Param(request, "bodyType"));
+        Assert.False(request.ContainsKey("currency"));
+        Assert.False(request.ContainsKey("priceFrom"));
+        if (expectedSort.Length == 0)
+        {
+            Assert.False(request.ContainsKey("sort"));
+        }
+        else
+        {
+            Assert.Equal(expectedSort, Param(request, "sort"));
+        }
+
+        Assert.Equal("1", Param(request, "page"));
+        Assert.Equal(
+            expectedSort.Length == 0
+                ? "/listings?bodyType=SUV"
+                : $"/listings?bodyType=SUV&sort={expectedSort}",
+            Navigations()[^1]);
+    }
+
+    // The currency chip behaves exactly like the selector: removing the currency removes its price
+    // bounds and a price ordering, and the reset button does the same while keeping a non-price
+    // ordering.
+    [Fact]
+    public async Task RemovingTheCurrencyChip_RestoresTheDefaultSortAndKeepsUnrelatedFilters()
+    {
+        Setup("http://localhost:5133/listings?bodyType=SUV&currency=EUR&priceFrom=20000&sort=price-asc");
+        var cut = await RenderListingsAsync();
+
+        CurrencyChipRemove(cut).Click();
+        await WaitUntilIdleAsync(cut);
+
+        Assert.Equal("", Value(cut, "#listings-sort-filter"));
+        var request = Query(LastPageQuery());
+        Assert.Equal("SUV", Param(request, "bodyType"));
+        Assert.False(request.ContainsKey("currency"));
+        Assert.False(request.ContainsKey("priceFrom"));
+        Assert.False(request.ContainsKey("sort"));
+        Assert.Equal("/listings?bodyType=SUV", Navigations()[^1]);
+    }
+
+    // The reset clears every applied filter, exactly as the product document says, and keeps the
+    // selected ordering - except a price ordering, which has no currency left to compare inside of and
+    // so goes back to the default order.
+    [Theory]
+    [InlineData("price-asc", "", "/listings")]
+    [InlineData("mileage-desc", "mileage-desc", "/listings?sort=mileage-desc")]
+    public async Task ClearAllFilters_RestoresTheDefaultSortOnlyForAPriceOrdering(
+        string sort, string expectedSort, string expectedUrl)
+    {
+        Setup($"http://localhost:5133/listings?bodyType=SUV&currency=EUR&priceFrom=20000&sort={sort}");
+        var cut = await RenderListingsAsync();
+
+        cut.Find(".clear-filters-button").Click();
+        await WaitUntilIdleAsync(cut);
+
+        var request = Query(LastPageQuery());
+        Assert.False(request.ContainsKey("bodyType"));
+        Assert.False(request.ContainsKey("currency"));
+        Assert.False(request.ContainsKey("priceFrom"));
+        Assert.Equal(expectedSort, Value(cut, "#listings-sort-filter"));
+        if (expectedSort.Length == 0)
+        {
+            Assert.False(request.ContainsKey("sort"));
+        }
+        else
+        {
+            Assert.Equal(expectedSort, Param(request, "sort"));
+        }
+
+        Assert.Equal(expectedUrl, Navigations()[^1]);
+    }
+
+    // Back and Forward restore a price ordering and its currency as one state; the step back to a
+    // link that has no currency restores the default order rather than re-asking for a price ordering.
+    [Fact]
+    public async Task BackAndForward_RestoreAPriceSortAndItsCurrencyTogether()
+    {
+        Setup("http://localhost:5133/listings");
+        var navigation = RecordingNavigation();
+        var cut = await RenderListingsAsync();
+
+        await cut.Find("#listings-currency-filter").TriggerEventAsync("onchange", new ChangeEventArgs { Value = "EUR" });
+        await WaitUntilIdleAsync(cut);
+        await cut.Find("#listings-sort-filter").TriggerEventAsync("onchange", new ChangeEventArgs { Value = "price-asc" });
+        await WaitUntilIdleAsync(cut);
+        Assert.Equal("/listings?currency=EUR&sort=price-asc", Navigations()[^1]);
+
+        navigation.SimulateHistoryStep("http://localhost:5133/listings?currency=EUR");
+        await WaitUntilIdleAsync(cut);
+        var backQuery = Query(LastPageQuery());
+        Assert.Equal("EUR", Param(backQuery, "currency"));
+        Assert.False(backQuery.ContainsKey("sort"));
+        // The step back still applies the currency, so the price choices stay offered - but the link
+        // named no ordering, so the selector sits on the default order and no price request is made.
+        Assert.Equal("", Value(cut, "#listings-sort-filter"));
+        Assert.Equal(_sortOptionsWithPrice, SortOptionValues(cut));
+
+        navigation.SimulateHistoryStep("http://localhost:5133/listings?currency=EUR&sort=price-asc");
+        await WaitUntilIdleAsync(cut);
+        var forwardQuery = Query(LastPageQuery());
+        Assert.Equal("price-asc", Param(forwardQuery, "sort"));
+        Assert.Equal("price-asc", Value(cut, "#listings-sort-filter"));
+        Assert.Equal(_sortOptionsWithPrice, SortOptionValues(cut));
+    }
+
     private void Setup(string initialUrl, int? lastPageCount = null)
     {
         var handler = new StubHttpMessageHandler(_pageQueries) { LastPageCount = lastPageCount };
@@ -429,6 +650,29 @@ public sealed class ListingsAppliedUrlTests : IDisposable
     private static string Value(IRenderedComponent<Listings> cut, string selector)
     {
         return cut.Find(selector).GetAttribute("value") ?? string.Empty;
+    }
+
+    // The sort selector's choices, read as their request values. The two price directions are the only
+    // ones that come and go with the applied currency.
+    private static IReadOnlyList<string> SortOptionValues(IRenderedComponent<Listings> cut)
+    {
+        return [.. cut.Find("#listings-sort-filter").QuerySelectorAll("option")
+            .Select(option => option.GetAttribute("value") ?? string.Empty)];
+    }
+
+    // The remove control of the currency chip, so a test can take the currency out through the chip
+    // row rather than through the selector.
+    private static AngleSharp.Dom.IElement CurrencyChipRemove(IRenderedComponent<Listings> cut)
+    {
+        var chip = cut.FindAll(".filter-chip")
+            .First(chip => chip.QuerySelector(".filter-chip-value")?.TextContent.Trim() == "EUR");
+        var remove = chip.QuerySelector(".filter-chip-remove");
+        if (remove is null)
+        {
+            throw new InvalidOperationException("The applied currency chip has no remove control.");
+        }
+
+        return remove;
     }
 
     // One URL the screen wrote, and the history decision it asked for: replace rewrites the entry the

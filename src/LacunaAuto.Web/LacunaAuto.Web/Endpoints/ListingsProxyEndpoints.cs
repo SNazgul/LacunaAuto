@@ -9,6 +9,8 @@ public static class ListingsProxyEndpoints
     private const string _sortYearAsc = "year-asc";
     private const string _sortMileageAsc = "mileage-asc";
     private const string _sortMileageDesc = "mileage-desc";
+    private const string _sortPriceAsc = "price-asc";
+    private const string _sortPriceDesc = "price-desc";
 
     public static IEndpointRouteBuilder MapListingsProxyEndpoints(this IEndpointRouteBuilder endpoints)
     {
@@ -187,8 +189,10 @@ public static class ListingsProxyEndpoints
         return normalizedSort is _sortYearDesc or _sortYearAsc ? normalizedSort : null;
     }
 
-    // Only the paged route offers mileage ordering, so the unpaged Home route keeps its own
-    // year-only normalization and an unsupported value is simply not forwarded.
+    // Only the paged route offers mileage and price ordering, so the unpaged Home route keeps its
+    // own year-only normalization and an unsupported value is simply not forwarded. A price sort is
+    // forwarded on its own: the API stays the only validation point, so a price sort that names no
+    // currency reaches it and its 400 ProblemDetails comes back unchanged.
     private static string? NormalizePagedSort(string? sort)
     {
         if (string.IsNullOrWhiteSpace(sort))
@@ -198,6 +202,7 @@ public static class ListingsProxyEndpoints
 
         var normalizedSort = sort.Trim();
         return normalizedSort is _sortYearDesc or _sortYearAsc or _sortMileageAsc or _sortMileageDesc
+            or _sortPriceAsc or _sortPriceDesc
             ? normalizedSort
             : null;
     }

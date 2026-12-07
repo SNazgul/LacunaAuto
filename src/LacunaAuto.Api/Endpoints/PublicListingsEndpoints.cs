@@ -15,6 +15,8 @@ public static class PublicListingsEndpoints
     private const string _sortYearAsc = "year-asc";
     private const string _sortMileageAsc = "mileage-asc";
     private const string _sortMileageDesc = "mileage-desc";
+    private const string _sortPriceAsc = "price-asc";
+    private const string _sortPriceDesc = "price-desc";
     private const string _mileageRangeProblemTitle = "Invalid mileage range parameters.";
     private const string _priceRangeProblemTitle = "Invalid price range parameters.";
     private const int _defaultPage = 1;
@@ -65,7 +67,7 @@ public static class PublicListingsEndpoints
             .AllowAnonymous()
             .WithName("GetListingsPage")
             .WithSummary("Gets one published listings page for public browsing.")
-            .WithDescription("Returns paged published listings. Applies optional make, model, inclusive year and mileage bounds, fuel type, transmission, body type, exact case-insensitive location filters, an optional source currency together with inclusive price bounds compared only within that currency, and an optional free-text keyword that must appear as a case-insensitive literal substring in make, model, trim/variant, or location, before counting and paging. Optional `sort` supports `year-desc`, `year-asc`, `mileage-asc`, and `mileage-desc`; every direction uses listing ID ascending as the tie-breaker and runs after filtering and before paging.")
+            .WithDescription("Returns paged published listings. Applies optional make, model, inclusive year and mileage bounds, fuel type, transmission, body type, exact case-insensitive location filters, an optional source currency together with inclusive price bounds compared only within that currency, and an optional free-text keyword that must appear as a case-insensitive literal substring in make, model, trim/variant, or location, before counting and paging. Optional `sort` supports `year-desc`, `year-asc`, `mileage-asc`, `mileage-desc`, `price-asc`, and `price-desc`; every direction uses listing ID ascending as the tie-breaker and runs after filtering and before paging. `price-asc` and `price-desc` order the listings' own stored amounts and require `currency`, because amounts are never compared or ordered across currencies.")
             .Produces<PublicListingsPageDto>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status500InternalServerError);
@@ -356,6 +358,17 @@ public static class PublicListingsEndpoints
         }
 
         var normalizedSort = NormalizePagedSort(sort);
+
+        // A price ordering ranks the listings' own stored amounts, and amounts in different
+        // currencies are never comparable, so it is only a valid request inside one source currency.
+        if (normalizedSort is _sortPriceAsc or _sortPriceDesc && normalizedCurrency is null)
+        {
+            return CreateInvalidFilterProblem(
+                context,
+                "Invalid listings filters.",
+                "Query parameter 'currency' is required when 'sort' requests price ordering.");
+        }
+
         var normalizedLocation = NormalizeOptionalText(location);
         var normalizedKeyword = NormalizeOptionalText(q);
 
@@ -639,12 +652,19 @@ public static class PublicListingsEndpoints
             _sortMileageDesc => listings
                 .OrderByDescending(listing => listing.Mileage)
                 .ThenBy(listing => listing.Id),
+            _sortPriceAsc => listings
+                .OrderBy(listing => listing.Price)
+                .ThenBy(listing => listing.Id),
+            _sortPriceDesc => listings
+                .OrderByDescending(listing => listing.Price)
+                .ThenBy(listing => listing.Id),
             _ => listings.OrderBy(listing => listing.Id)
         };
     }
 
-    // Only the paged route offers mileage ordering. An unsupported value keeps the default ID
-    // order instead of failing the request.
+    // Only the paged route offers mileage and price ordering, and a price ordering is accepted here
+    // only as a name: its pairing with a source currency is validated with the other filters.
+    // An unsupported value keeps the default ID order instead of failing the request.
     private static string? NormalizePagedSort(string? sort)
     {
         if (string.IsNullOrWhiteSpace(sort))
@@ -654,6 +674,7 @@ public static class PublicListingsEndpoints
 
         var normalizedSort = sort.Trim();
         return normalizedSort is _sortYearDesc or _sortYearAsc or _sortMileageAsc or _sortMileageDesc
+            or _sortPriceAsc or _sortPriceDesc
             ? normalizedSort
             : null;
     }

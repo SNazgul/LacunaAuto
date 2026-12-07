@@ -259,6 +259,12 @@
   <data name="MileageHighestFirst" xml:space="preserve">
     <value>Highest mileage first</value>
   </data>
+  <data name="PriceLowestFirst" xml:space="preserve">
+    <value>Lowest price first</value>
+  </data>
+  <data name="PriceHighestFirst" xml:space="preserve">
+    <value>Highest price first</value>
+  </data>
   <data name="Previous" xml:space="preserve">
     <value>Previous</value>
   </data>

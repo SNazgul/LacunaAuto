@@ -269,8 +269,9 @@ public sealed class PublicListingsEndpointTests
         Assert.Equal([4, 2, 3, 1], listings.Select(listing => listing.Id));
     }
 
-    // The unpaged Home contract keeps its year-only sort: the mileage modes are page-route values
-    // there and fall back to ID ordering like any other unsupported value.
+    // The unpaged Home contract keeps its year-only sort: the mileage and price modes are page-route
+    // values there and fall back to ID ordering like any other unsupported value. The Home route has no
+    // currency filter, so a price mode is never a valid Home request.
     [Theory]
     [InlineData("")]
     [InlineData("?sort=")]
@@ -278,6 +279,8 @@ public sealed class PublicListingsEndpointTests
     [InlineData("?sort=newest")]
     [InlineData("?sort=mileage-asc")]
     [InlineData("?sort=mileage-desc")]
+    [InlineData("?sort=price-asc")]
+    [InlineData("?sort=price-desc")]
     public async Task GetListings_ShouldTreatMissingBlankOrUnsupportedSortAsIdOrder(string querySuffix)
     {
         var cancellationToken = TestContext.Current.CancellationToken;
@@ -1382,12 +1385,15 @@ public sealed class PublicListingsEndpointTests
         Assert.Equal([8, 1, 3, 5, 6, 2, 4], descendingIds);
     }
 
+    // A name the paged route does not order by keeps the default ID order. A price ordering is not in
+    // this list because without a currency it is rejected rather than reordered - see the dedicated
+    // currency test.
     [Theory]
     [InlineData("?")]
     [InlineData("?sort=")]
     [InlineData("?sort=%20%20")]
     [InlineData("?sort=newest")]
-    [InlineData("?sort=price-desc")]
+    [InlineData("?sort=price")]
     public async Task GetListingsPage_ShouldTreatMissingBlankOrUnsupportedSortAsIdOrder(string querySuffix)
     {
         var cancellationToken = TestContext.Current.CancellationToken;
@@ -1466,6 +1472,294 @@ public sealed class PublicListingsEndpointTests
         Assert.Equal(3, secondPage.TotalCount);
         Assert.Equal(2, secondPage.TotalPages);
         Assert.Equal(expectedIds.Skip(2), secondPage.Items.Select(listing => listing.Id));
+    }
+
+    // Price ordering belongs to the paged route and to one source currency at a time. Both directions
+    // break equal-price ties with listing ID ascending, an unpublished listing never enters the
+    // ordering even when its amount would lead it, and the currency that makes the amounts comparable
+    // is applied before the ordering runs.
+    [Fact]
+    public async Task GetListingsPage_ShouldSortCurrencyListingsByPriceAscendingWithIdTieBreaker()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+
+        await using var factory = new ListingsApiFactory();
+        await factory.SeedAsync(PriceSortFixture(), cancellationToken);
+
+        using var client = factory.CreateClient();
+        using var response = await client.GetAsync(
+            "/api/listings/page?currency=USD&sort=price-asc&page=1&pageSize=24", cancellationToken);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var page = await response.Content.ReadFromJsonAsync<PublicListingsPageResponse>(cancellationToken);
+
+        Assert.NotNull(page);
+        Assert.Equal(6, page.TotalCount);
+        Assert.Equal(1, page.Page);
+        Assert.Equal(6, page.Items.Count);
+        // 3 and 6 tie on 30000.00 and the tie stays ID ascending. The unpublished 5000 USD listing
+        // would lead the ascending sequence if publication filtering leaked, and the 30000 EUR listing
+        // holds the same amount in a currency this request never asked for.
+        Assert.Equal([2, 7, 3, 6, 1, 8], page.Items.Select(listing => listing.Id));
+        Assert.Equal([12000m, 27500.50m, 30000m, 30000m, 45000m, 60000m], page.Items.Select(listing => listing.Price));
+        Assert.All(page.Items, listing => Assert.Equal("USD", listing.OriginalCurrencyCode));
+    }
+
+    [Fact]
+    public async Task GetListingsPage_ShouldSortCurrencyListingsByPriceDescendingWithIdTieBreaker()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+
+        await using var factory = new ListingsApiFactory();
+        await factory.SeedAsync(PriceSortFixture(), cancellationToken);
+
+        using var client = factory.CreateClient();
+        using var response = await client.GetAsync(
+            "/api/listings/page?currency=USD&sort=price-desc&page=1&pageSize=24", cancellationToken);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var page = await response.Content.ReadFromJsonAsync<PublicListingsPageResponse>(cancellationToken);
+
+        Assert.NotNull(page);
+        Assert.Equal(6, page.TotalCount);
+        // The amount direction flips; the equal-price tie keeps ID ascending in this direction too.
+        Assert.Equal([8, 1, 3, 6, 7, 2], page.Items.Select(listing => listing.Id));
+        Assert.Equal([60000m, 45000m, 30000m, 30000m, 27500.50m, 12000m], page.Items.Select(listing => listing.Price));
+    }
+
+    [Fact]
+    public async Task GetListingsPage_ShouldOrderByPriceBeforePagingAcrossEveryPage()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+
+        await using var factory = new ListingsApiFactory();
+        await factory.SeedAsync(PriceSortFixture(), cancellationToken);
+
+        using var client = factory.CreateClient();
+        var ascendingIds = new List<int>();
+        var descendingIds = new List<int>();
+
+        for (var pageNumber = 1; pageNumber <= 3; pageNumber++)
+        {
+            using var ascendingResponse = await client.GetAsync(
+                $"/api/listings/page?currency=USD&sort=price-asc&page={pageNumber}&pageSize=2", cancellationToken);
+            Assert.Equal(HttpStatusCode.OK, ascendingResponse.StatusCode);
+            var ascendingPage = await ascendingResponse.Content.ReadFromJsonAsync<PublicListingsPageResponse>(cancellationToken);
+
+            Assert.NotNull(ascendingPage);
+            Assert.Equal(pageNumber, ascendingPage.Page);
+            Assert.Equal(2, ascendingPage.PageSize);
+            Assert.Equal(6, ascendingPage.TotalCount);
+            Assert.Equal(3, ascendingPage.TotalPages);
+            ascendingIds.AddRange(ascendingPage.Items.Select(listing => listing.Id));
+
+            using var descendingResponse = await client.GetAsync(
+                $"/api/listings/page?currency=USD&sort=price-desc&page={pageNumber}&pageSize=2", cancellationToken);
+            var descendingPage = await descendingResponse.Content.ReadFromJsonAsync<PublicListingsPageResponse>(cancellationToken);
+
+            Assert.NotNull(descendingPage);
+            Assert.Equal(6, descendingPage.TotalCount);
+            descendingIds.AddRange(descendingPage.Items.Select(listing => listing.Id));
+        }
+
+        Assert.Equal([2, 7, 3, 6, 1, 8], ascendingIds);
+        Assert.Equal([8, 1, 3, 6, 7, 2], descendingIds);
+
+        // A page beyond the ordered catalog stays a valid empty window over the same totals.
+        using var beyondLastPageResponse = await client.GetAsync(
+            "/api/listings/page?currency=USD&sort=price-asc&page=4&pageSize=2", cancellationToken);
+        var beyondLastPage = await beyondLastPageResponse.Content.ReadFromJsonAsync<PublicListingsPageResponse>(cancellationToken);
+
+        Assert.NotNull(beyondLastPage);
+        Assert.Empty(beyondLastPage.Items);
+        Assert.Equal(6, beyondLastPage.TotalCount);
+    }
+
+    // Amounts are never ordered across currencies: the same numeric value is a different listing set
+    // depending on the source currency the request named, and each ordering only ranks its own rows.
+    [Fact]
+    public async Task GetListingsPage_ShouldOrderPricesOnlyInsideTheSelectedCurrency()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+
+        await using var factory = new ListingsApiFactory();
+        await factory.SeedAsync(PriceSortFixture(), cancellationToken);
+
+        using var client = factory.CreateClient();
+        using var usdResponse = await client.GetAsync(
+            "/api/listings/page?currency=USD&sort=price-asc&page=1&pageSize=24", cancellationToken);
+        var usdPage = await usdResponse.Content.ReadFromJsonAsync<PublicListingsPageResponse>(cancellationToken);
+
+        Assert.NotNull(usdPage);
+        Assert.Equal(6, usdPage.TotalCount);
+        Assert.Equal([2, 7, 3, 6, 1, 8], usdPage.Items.Select(listing => listing.Id));
+        Assert.DoesNotContain(9, usdPage.Items.Select(listing => listing.Id));
+        Assert.DoesNotContain(4, usdPage.Items.Select(listing => listing.Id));
+
+        // 9 holds 12000 EUR, the same amount as the cheapest USD row, and 4 holds 30000 EUR, the same
+        // amount as the USD tie. Inside EUR they form their own ordering, and no USD amount is
+        // converted into the comparison.
+        using var eurResponse = await client.GetAsync(
+            "/api/listings/page?currency=EUR&sort=price-asc&page=1&pageSize=24", cancellationToken);
+        var eurPage = await eurResponse.Content.ReadFromJsonAsync<PublicListingsPageResponse>(cancellationToken);
+
+        Assert.NotNull(eurPage);
+        Assert.Equal(2, eurPage.TotalCount);
+        Assert.Equal([9, 4], eurPage.Items.Select(listing => listing.Id));
+        Assert.Equal([12000m, 30000m], eurPage.Items.Select(listing => listing.Price));
+
+        using var eurDescendingResponse = await client.GetAsync(
+            "/api/listings/page?currency=EUR&sort=price-desc&page=1&pageSize=24", cancellationToken);
+        var eurDescendingPage = await eurDescendingResponse.Content.ReadFromJsonAsync<PublicListingsPageResponse>(cancellationToken);
+
+        Assert.NotNull(eurDescendingPage);
+        Assert.Equal([4, 9], eurDescendingPage.Items.Select(listing => listing.Id));
+    }
+
+    // A price ordering is a valid request only together with the currency it compares inside of. An
+    // absent or blank currency is rejected with the established listings-filter problem rather than
+    // silently answered with some other ordering.
+    [Theory]
+    [InlineData("sort=price-asc")]
+    [InlineData("sort=price-desc")]
+    [InlineData("sort=price-asc&currency=")]
+    [InlineData("sort=price-desc&currency=%20%20")]
+    [InlineData("sort=%20price-asc%20")]
+    public async Task GetListingsPage_ShouldRejectPriceSortWithoutACurrency(string filterQuery)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var factory = new ListingsApiFactory();
+        await factory.SeedAsync(PriceSortFixture(), cancellationToken);
+
+        using var client = factory.CreateClient();
+        using var response = await client.GetAsync(
+            $"/api/listings/page?{filterQuery}&page=1&pageSize=8", cancellationToken);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        using var payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+        Assert.Equal("Invalid listings filters.", payload.RootElement.GetProperty("title").GetString());
+        Assert.Equal(
+            "Query parameter 'currency' is required when 'sort' requests price ordering.",
+            payload.RootElement.GetProperty("detail").GetString());
+        Assert.False(string.IsNullOrWhiteSpace(payload.RootElement.GetProperty("traceId").GetString()));
+    }
+
+    // Price ordering is matched by its exact name. An unknown spelling keeps the default ID order
+    // like any other unsupported value, and only a price ordering is held to the currency rule.
+    [Theory]
+    [InlineData("?sort=price")]
+    [InlineData("?sort=price_asc")]
+    [InlineData("?sort=price-ascending")]
+    [InlineData("?sort=PRICE-ASC")]
+    public async Task GetListingsPage_ShouldKeepIdOrderForAnUnsupportedSortWithoutCurrency(string querySuffix)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+
+        await using var factory = new ListingsApiFactory();
+        await factory.SeedAsync(PriceSortFixture(), cancellationToken);
+
+        using var client = factory.CreateClient();
+        using var response = await client.GetAsync(
+            $"/api/listings/page{querySuffix}&page=1&pageSize=24", cancellationToken);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var page = await response.Content.ReadFromJsonAsync<PublicListingsPageResponse>(cancellationToken);
+
+        Assert.NotNull(page);
+        Assert.Equal(8, page.TotalCount);
+        Assert.Equal([1, 2, 3, 4, 6, 7, 8, 9], page.Items.Select(listing => listing.Id));
+    }
+
+    // The currency rule belongs to price ordering alone: a year or mileage order is still a complete
+    // request without a currency and still ranks the whole published catalog, mixed currencies
+    // included.
+    [Theory]
+    [InlineData("year-asc", new[] { 8, 3, 6, 9, 1, 4, 2, 7 })]
+    [InlineData("mileage-asc", new[] { 4, 2, 7, 9, 3, 6, 1, 8 })]
+    public async Task GetListingsPage_ShouldKeepYearAndMileageSortValidWithoutACurrency(string sort, int[] expectedIds)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+
+        await using var factory = new ListingsApiFactory();
+        await factory.SeedAsync(PriceSortFixture(), cancellationToken);
+
+        using var client = factory.CreateClient();
+        using var response = await client.GetAsync(
+            $"/api/listings/page?sort={sort}&page=1&pageSize=24", cancellationToken);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var page = await response.Content.ReadFromJsonAsync<PublicListingsPageResponse>(cancellationToken);
+
+        Assert.NotNull(page);
+        Assert.Equal(8, page.TotalCount);
+        Assert.Equal(expectedIds, page.Items.Select(listing => listing.Id));
+    }
+
+    // Price ordering runs after every other predicate, and the filtered totals drive the pages it
+    // walks. A currency-local price ordering leaves the same-currency rows it filtered out alone and
+    // never re-admits an unpublished or filtered-out listing.
+    [Theory]
+    [InlineData("price-asc", new[] { 2, 4, 1, 3 })]
+    [InlineData("price-desc", new[] { 1, 3, 4, 2 })]
+    public async Task GetListingsPage_ShouldApplyPriceSortAfterEveryCombinedFilterAndKeyword(string sort, int[] expectedIds)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+
+        await using var factory = new ListingsApiFactory();
+        await factory.SeedAsync(
+        [
+            CreateListing(1, true, "Tesla", "Model 3", "Long Range", year: 2022, price: 30000m, originalCurrencyCode: "USD", mileage: 12000, fuelType: FuelType.Electric, transmissionType: TransmissionType.Automatic, location: "Kyiv, Ukraine"),
+            CreateListing(2, true, "TESLA", "MODEL 3", "long range", year: 2021, price: 15000m, originalCurrencyCode: "USD", mileage: 7000, fuelType: FuelType.Electric, transmissionType: TransmissionType.Automatic, location: "KYIV, UKRAINE"),
+            CreateListing(3, true, "Tesla", "Model 3", "Long Range", year: 2023, price: 30000m, originalCurrencyCode: "USD", mileage: 12000, fuelType: FuelType.Electric, transmissionType: TransmissionType.Automatic, location: "Kyiv, Ukraine"),
+            CreateListing(4, true, "Tesla", "Model 3", "Long Range", year: 2022, price: 20000m, originalCurrencyCode: "USD", mileage: 9000, fuelType: FuelType.Electric, transmissionType: TransmissionType.Automatic, location: "Kyiv, Ukraine"),
+            CreateListing(5, true, "Tesla", "Model 3", "Long Range", year: 2022, price: 10000m, originalCurrencyCode: "USD", mileage: 7000, fuelType: FuelType.Electric, transmissionType: TransmissionType.Manual, location: "Kyiv, Ukraine"),
+            CreateListing(6, true, "Tesla", "Model 3", "Long Range", year: 2019, price: 11000m, originalCurrencyCode: "USD", mileage: 7000, fuelType: FuelType.Electric, transmissionType: TransmissionType.Automatic, location: "Kyiv, Ukraine"),
+            CreateListing(7, true, "Tesla", "Model Y", "Long Range", year: 2022, price: 13000m, originalCurrencyCode: "USD", mileage: 7000, fuelType: FuelType.Electric, transmissionType: TransmissionType.Automatic, location: "Kyiv, Ukraine"),
+            CreateListing(8, true, "Tesla", "Model 3", "City", year: 2022, price: 14000m, originalCurrencyCode: "USD", mileage: 7000, fuelType: FuelType.Electric, transmissionType: TransmissionType.Automatic, location: "Kyiv, Ukraine"),
+            CreateListing(9, true, "Tesla", "Model 3", "Long Range", year: 2022, price: 16000m, originalCurrencyCode: "USD", mileage: 7000, fuelType: FuelType.Electric, transmissionType: TransmissionType.Automatic, location: "Lviv, Ukraine"),
+            CreateListing(10, true, "Tesla", "Model 3", "Long Range", year: 2022, price: 17000m, originalCurrencyCode: "USD", mileage: 30000, fuelType: FuelType.Electric, transmissionType: TransmissionType.Automatic, location: "Kyiv, Ukraine"),
+            CreateListing(11, true, "Tesla", "Model 3", "Long Range", year: 2022, price: 1000m, originalCurrencyCode: "EUR", mileage: 5000, fuelType: FuelType.Electric, transmissionType: TransmissionType.Automatic, location: "Kyiv, Ukraine"),
+            CreateListing(12, false, "Tesla", "Model 3", "Long Range", year: 2022, price: 18000m, originalCurrencyCode: "USD", mileage: 5000, fuelType: FuelType.Electric, transmissionType: TransmissionType.Automatic, location: "Kyiv, Ukraine")
+        ],
+            cancellationToken);
+
+        using var client = factory.CreateClient();
+        const string filters = "make=TESLA&model=MODEL%203&yearFrom=2020&yearTo=2023" +
+            "&mileageFrom=2000&mileageTo=15000&fuelType=eLeCtRiC&transmission=aUtOmAtIc" +
+            "&location=kyiv%2C%20ukraine&q=long%20range&currency=usd";
+
+        using var singlePageResponse = await client.GetAsync(
+            $"/api/listings/page?{filters}&sort={sort}&page=1&pageSize=8", cancellationToken);
+        Assert.Equal(HttpStatusCode.OK, singlePageResponse.StatusCode);
+        var singlePage = await singlePageResponse.Content.ReadFromJsonAsync<PublicListingsPageResponse>(cancellationToken);
+
+        Assert.NotNull(singlePage);
+        // The 1000 EUR row and the unpublished 18000 USD row would both sit at the front of a naive
+        // ascending sequence, so the ordering ran after the currency filter and the published-only set.
+        Assert.Equal(4, singlePage.TotalCount);
+        Assert.Equal(1, singlePage.TotalPages);
+        Assert.Equal(expectedIds, singlePage.Items.Select(listing => listing.Id));
+        Assert.All(singlePage.Items, listing => Assert.Equal("USD", listing.OriginalCurrencyCode));
+
+        // Paging walks the same ordered sequence, so the sort is applied before the offset.
+        using var firstPageResponse = await client.GetAsync(
+            $"/api/listings/page?{filters}&sort={sort}&page=1&pageSize=3", cancellationToken);
+        var firstPage = await firstPageResponse.Content.ReadFromJsonAsync<PublicListingsPageResponse>(cancellationToken);
+
+        Assert.NotNull(firstPage);
+        Assert.Equal(4, firstPage.TotalCount);
+        Assert.Equal(2, firstPage.TotalPages);
+        Assert.Equal(expectedIds.Take(3), firstPage.Items.Select(listing => listing.Id));
+
+        using var secondPageResponse = await client.GetAsync(
+            $"/api/listings/page?{filters}&sort={sort}&page=2&pageSize=3", cancellationToken);
+        var secondPage = await secondPageResponse.Content.ReadFromJsonAsync<PublicListingsPageResponse>(cancellationToken);
+
+        Assert.NotNull(secondPage);
+        Assert.Equal(4, secondPage.TotalCount);
+        Assert.Equal(2, secondPage.TotalPages);
+        Assert.Equal(expectedIds.Skip(3), secondPage.Items.Select(listing => listing.Id));
     }
 
     [Fact]
@@ -2975,6 +3269,25 @@ public sealed class PublicListingsEndpointTests
             CreateListing(7, true, "Honda", "CR-V", year: 2023, price: 27000m, originalCurrencyCode: "USD", mileage: 6000, fuelType: FuelType.Petrol, transmissionType: TransmissionType.Automatic, bodyType: BodyType.SUV, location: "Odesa, Ukraine"),
             CreateListing(8, true, "Volkswagen", "Tiguan", year: 2022, price: 24000m, originalCurrencyCode: "EUR", mileage: 18000, fuelType: FuelType.Diesel, transmissionType: TransmissionType.Automatic, bodyType: BodyType.SUV, location: "Kharkiv, Ukraine"),
             CreateListing(9, false, "Lada", "Vesta", year: 2023, price: 22000m, originalCurrencyCode: "USD", mileage: 7000, fuelType: FuelType.Petrol, transmissionType: TransmissionType.Manual, bodyType: BodyType.Sedan, location: "Kyiv, Ukraine")
+        ];
+    }
+
+    // One published catalog shared by the price-ordering cases: 3 and 6 tie on 30000.00 USD, 4 and 9
+    // hold 30000 EUR and 12000 EUR so the same amounts exist in another currency, and the unpublished
+    // 5000 USD listing would lead an ascending sequence if publication filtering ever leaked.
+    private static List<VehicleListing> PriceSortFixture()
+    {
+        return
+        [
+            CreateListing(id: 1, isPublished: true, make: "Tesla", model: "Model 3", year: 2021, price: 45000m, originalCurrencyCode: "USD", mileage: 15000),
+            CreateListing(id: 2, isPublished: true, make: "Honda", model: "Civic", year: 2024, price: 12000m, originalCurrencyCode: "USD", mileage: 3000),
+            CreateListing(id: 3, isPublished: true, make: "Mazda", model: "3", year: 2019, price: 30000m, originalCurrencyCode: "USD", mileage: 9000),
+            CreateListing(id: 4, isPublished: true, make: "Kia", model: "Rio", year: 2022, price: 30000m, originalCurrencyCode: "EUR", mileage: 2000),
+            CreateListing(id: 5, isPublished: false, make: "BMW", model: "X5", year: 2023, price: 5000m, originalCurrencyCode: "USD", mileage: 15000),
+            CreateListing(id: 6, isPublished: true, make: "Toyota", model: "Corolla", year: 2020, price: 30000m, originalCurrencyCode: "USD", mileage: 9000),
+            CreateListing(id: 7, isPublished: true, make: "Ford", model: "Mustang", year: 2025, price: 27500.50m, originalCurrencyCode: "USD", mileage: 3000),
+            CreateListing(id: 8, isPublished: true, make: "Audi", model: "Q5", year: 2018, price: 60000m, originalCurrencyCode: "USD", mileage: 20000),
+            CreateListing(id: 9, isPublished: true, make: "Skoda", model: "Octavia", year: 2020, price: 12000m, originalCurrencyCode: "EUR", mileage: 8500)
         ];
     }
 
