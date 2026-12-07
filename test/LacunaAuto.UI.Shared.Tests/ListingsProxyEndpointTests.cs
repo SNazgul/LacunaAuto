@@ -279,10 +279,30 @@ public sealed class ListingsProxyEndpointTests
             Assert.Single(fixture.Upstream.RequestTargets));
     }
 
+    // Both price directions travel through the paged route next to the currency they compare inside
+    // of. The proxy keeps the pairing itself out of the way: it forwards the sort name and the
+    // currency as separate parameters and lets the API judge the pairing.
+    [Theory]
+    [InlineData("price-asc")]
+    [InlineData("price-desc")]
+    public async Task PageRoute_ShouldForwardPriceSortTogetherWithItsCurrencyAndTheOtherPageFilters(string sort)
+    {
+        await using var fixture = await StartProxyAsync(_ => JsonResponse("""{"items":[],"page":2,"pageSize":8,"totalCount":0,"totalPages":0}"""));
+
+        using var response = await fixture.Client.GetAsync(
+            $"/api/listings/page?make=Tesla&currency=USD&mileageFrom=5000&sort={sort}&page=2&pageSize=8&priceFrom=1000",
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(
+            $"/api/listings/page?make=Tesla&sort={sort}&page=2&pageSize=8&mileageFrom=5000&currency=USD&priceFrom=1000",
+            Assert.Single(fixture.Upstream.RequestTargets));
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData("%20%20")]
-    [InlineData("price-asc")]
+    [InlineData("price")]
     [InlineData("newest")]
     public async Task PageRoute_ShouldNotForwardBlankOrUnsupportedSort(string sort)
     {
@@ -294,6 +314,37 @@ public sealed class ListingsProxyEndpointTests
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("/api/listings/page?page=1&pageSize=8", Assert.Single(fixture.Upstream.RequestTargets));
+    }
+
+    // A price sort that names no currency is still forwarded: the API stays the only validation point,
+    // and its 400 ProblemDetails reaches the browser with its title and traceId intact.
+    [Fact]
+    public async Task PageRoute_ShouldPassApiBadRequestThroughWhenPriceSortHasNoCurrency()
+    {
+        await using var fixture = await StartProxyAsync(request =>
+        {
+            Assert.Equal("/api/listings/page?sort=price-asc&page=1&pageSize=8", request);
+            return new HttpResponseMessage(HttpStatusCode.BadRequest)
+            {
+                Content = new StringContent(
+                    """{"title":"Invalid listings filters.","detail":"Query parameter 'currency' is required when 'sort' requests price ordering.","traceId":"api-trace"}""",
+                    Encoding.UTF8,
+                    "application/problem+json")
+            };
+        });
+
+        using var response = await fixture.Client.GetAsync(
+            "/api/listings/page?sort=price-asc&page=1&pageSize=8",
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        using var payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+        Assert.Equal("Invalid listings filters.", payload.RootElement.GetProperty("title").GetString());
+        Assert.Equal(
+            "Query parameter 'currency' is required when 'sort' requests price ordering.",
+            payload.RootElement.GetProperty("detail").GetString());
+        Assert.Equal("api-trace", payload.RootElement.GetProperty("traceId").GetString());
     }
 
     // The unpaged Home route keeps its own year-only sort contract: a mileage mode is not a Home
@@ -314,6 +365,21 @@ public sealed class ListingsProxyEndpointTests
             "/api/listings?make=Tesla&sort=year-desc", TestContext.Current.CancellationToken);
         Assert.Equal(HttpStatusCode.OK, yearResponse.StatusCode);
         Assert.Equal("/api/listings?make=Tesla&sort=year-desc", fixture.Upstream.RequestTargets[1]);
+    }
+
+    // A price mode is a page-route value too. The Home route has no currency filter at all, so the
+    // proxy never forwards one there and never turns a Home request into a price ordering.
+    [Theory]
+    [InlineData("price-asc")]
+    [InlineData("price-desc")]
+    public async Task HomeRoute_ShouldNotForwardPriceSortBecauseOnlyThePageRouteSortsByPrice(string sort)
+    {
+        await using var fixture = await StartProxyAsync(_ => JsonResponse("""[]"""));
+
+        using var response = await fixture.Client.GetAsync(
+            $"/api/listings?sort={sort}&currency=USD", TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(["/api/listings"], fixture.Upstream.RequestTargets);
     }
 
     // Currency options come from their own published-only route; the proxy forwards the path and

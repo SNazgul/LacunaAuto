@@ -55,6 +55,14 @@
                     <option value="@_sortYearAsc">@Localizer["ModelYearOldestFirst"]</option>
                     <option value="@_sortMileageAsc">@Localizer["MileageLowestFirst"]</option>
                     <option value="@_sortMileageDesc">@Localizer["MileageHighestFirst"]</option>
+                    @* A price ordering compares each listing's own stored amount, so it is only
+                       offered while a source currency is applied - the same rule that keeps an
+                       amount out of the price fields without one. *@
+                    @if (HasAppliedCurrency())
+                    {
+                        <option value="@_sortPriceAsc">@Localizer["PriceLowestFirst"]</option>
+                        <option value="@_sortPriceDesc">@Localizer["PriceHighestFirst"]</option>
+                    }
                 </select>
             </div>
             <button type="button"
@@ -606,6 +614,8 @@
     private const string _sortYearAsc = "year-asc";
     private const string _sortMileageAsc = "mileage-asc";
     private const string _sortMileageDesc = "mileage-desc";
+    private const string _sortPriceAsc = "price-asc";
+    private const string _sortPriceDesc = "price-desc";
     private const int _defaultPage = 1;
     private const int _pageSize = 8;
 
@@ -2011,8 +2021,10 @@
     // The currency selector behaves like body type: one change is one applied filter and one
     // listings request, every other applied filter and the sort stay as they are, and the result
     // set restarts on page 1. Clearing it also drops the applied price bounds and their drafts,
-    // because an amount only means something inside the currency it was entered for. Switching to
-    // another currency keeps the amounts applied: they are re-compared inside the new currency.
+    // because an amount only means something inside the currency it was entered for, and it hands a
+    // price ordering back to the default order for the same reason. Switching to another currency
+    // keeps the amounts applied: they are re-compared inside the new currency, and a price ordering
+    // stays active because the new currency is still the one it compares inside of.
     private async Task OnCurrencySelectionChanged(ChangeEventArgs args)
     {
         var nextCurrency = args.Value?.ToString() ?? string.Empty;
@@ -2022,6 +2034,7 @@
         if (string.IsNullOrWhiteSpace(_selectedCurrency))
         {
             ClearAppliedPriceRange();
+            ClearPriceSortWithoutCurrency();
         }
 
         if (!currencyChanged)
@@ -2190,6 +2203,18 @@
         _priceFromDraft = string.Empty;
         _priceToDraft = string.Empty;
         _priceRangeError = null;
+    }
+
+    // A price ordering ranks the amounts that only mean something inside one source currency, so it
+    // goes back to the default order exactly when that currency stops being applied - in the
+    // selector, on the chip, and on the reset, and never as a request the API would reject. Every
+    // other ordering is an independent choice and stays exactly as the visitor set it.
+    private void ClearPriceSortWithoutCurrency()
+    {
+        if (_selectedSort.Trim() is _sortPriceAsc or _sortPriceDesc)
+        {
+            _selectedSort = string.Empty;
+        }
     }
 
     // The price group is editable only while a source currency is applied: an amount without the
@@ -2455,7 +2480,7 @@
                 break;
 
             // Removing the currency chip removes the amounts that only had a meaning inside it,
-            // exactly as the selector does when it is cleared.
+            // exactly as the selector does when it is cleared, and a price ordering with them.
             case AppliedFilterKind.Currency:
                 if (SelectedCurrencyOrNull() is null)
                 {
@@ -2464,6 +2489,7 @@
 
                 _selectedCurrency = string.Empty;
                 ClearAppliedPriceRange();
+                ClearPriceSortWithoutCurrency();
                 break;
 
             case AppliedFilterKind.PriceFrom:
@@ -2497,10 +2523,11 @@
     }
 
     // The reset action clears every applied filter while keeping the selected sort order, and
-    // cancels any in-flight model-options request the removed make would have left stale. Drafts
-    // are cleared in the same pass even when nothing is applied yet, so a panel full of typed but
-    // unapplied values ends up empty; in that draft-only case no listings request is issued
-    // because the applied query cannot change.
+    // cancels any in-flight model-options request the removed make would have left stale. A price
+    // ordering is the one order that cannot outlive the currency it compares inside of, so this
+    // reset hands such a selector back to the default order. Drafts are cleared in the same pass
+    // even when nothing is applied yet, so a panel full of typed but unapplied values ends up empty;
+    // in that draft-only case no listings request is issued because the applied query cannot change.
     private async Task ClearAllAppliedFiltersAsync()
     {
         var hadAppliedFilters = GetAppliedFilterChips().Count > 0;
@@ -2525,6 +2552,7 @@
         _selectedBodyType = string.Empty;
         _selectedCurrency = string.Empty;
         ClearAppliedPriceRange();
+        ClearPriceSortWithoutCurrency();
         _currentPage = _defaultPage;
 
         if (!hadAppliedFilters)
@@ -2680,9 +2708,20 @@
         }
 
         var normalizedSort = _selectedSort.Trim();
-        return normalizedSort is _sortYearDesc or _sortYearAsc or _sortMileageAsc or _sortMileageDesc
-            ? normalizedSort
-            : null;
+        if (normalizedSort is not (_sortYearDesc or _sortYearAsc or _sortMileageAsc or _sortMileageDesc
+            or _sortPriceAsc or _sortPriceDesc))
+        {
+            return null;
+        }
+
+        // A price ordering compares each listing's own amount, and the API rejects it without the
+        // source currency it belongs to, so it can never leave this screen as a request on its own.
+        if (normalizedSort is _sortPriceAsc or _sortPriceDesc && SelectedCurrencyOrNull() is null)
+        {
+            return null;
+        }
+
+        return normalizedSort;
     }
 
     private bool CanGoToPreviousPage()

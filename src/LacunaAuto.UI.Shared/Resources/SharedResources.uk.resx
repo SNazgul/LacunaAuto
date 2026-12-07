@@ -259,6 +259,12 @@
   <data name="MileageHighestFirst" xml:space="preserve">
     <value>Більший пробіг спочатку</value>
   </data>
+  <data name="PriceLowestFirst" xml:space="preserve">
+    <value>Менша ціна спочатку</value>
+  </data>
+  <data name="PriceHighestFirst" xml:space="preserve">
+    <value>Більша ціна спочатку</value>
+  </data>
   <data name="Previous" xml:space="preserve">
     <value>Попередня</value>
   </data>

@@ -103,6 +103,19 @@ export const COMPOSED_FILTER = {
   sort: "year-asc",
 };
 
+// The composed filter the price-ordering cases apply through the real controls: a body type, one
+// source currency, and inclusive bounds that cut off both ends of that currency's own price range.
+// 9001 (18000 USD) sits below the lower bound and would lead `price-asc`, 9010 (68000 USD) sits
+// above the upper bound and would lead `price-desc`, 9013 holds 25000 in EUR so it lies numerically
+// inside the applied range while belonging to a currency the request never named, and 9017 is the
+// unpublished SUV/USD row inside the same range. None of them may appear in the ordering.
+export const PRICE_ORDER_FILTER = {
+  bodyType: "SUV",
+  currency: "USD",
+  priceFrom: "20000",
+  priceTo: "60000",
+};
+
 export const composedFilterUrl = (page: number | null = null): string => {
   const params = new URLSearchParams({
     bodyType: COMPOSED_FILTER.bodyType,
@@ -110,6 +123,23 @@ export const composedFilterUrl = (page: number | null = null): string => {
     priceFrom: COMPOSED_FILTER.priceFrom,
     priceTo: COMPOSED_FILTER.priceTo,
     sort: COMPOSED_FILTER.sort,
+  });
+  if (page !== null) {
+    params.set("page", String(page));
+  }
+
+  return `/listings?${params}`;
+};
+
+// The applied link the screen writes for the price-ordering filter, in the screen's own fixed
+// parameter order (bodyType, currency, priceFrom, priceTo, sort, page).
+export const priceOrderUrl = (sort: string, page: number | null = null): string => {
+  const params = new URLSearchParams({
+    bodyType: PRICE_ORDER_FILTER.bodyType,
+    currency: PRICE_ORDER_FILTER.currency,
+    priceFrom: PRICE_ORDER_FILTER.priceFrom,
+    priceTo: PRICE_ORDER_FILTER.priceTo,
+    sort,
   });
   if (page !== null) {
     params.set("page", String(page));
@@ -132,6 +162,9 @@ export const byIdOrder = (rows: LiveListingRow[]): LiveListingRow[] =>
   [...rows].sort((left, right) => left.id - right.id);
 
 // Mirrors the API's ordering: the sorted field first, listing ID ascending as the tie-breaker.
+// A price ordering ranks each row's own stored numeric(12,2) amount and is only ever asked for
+// inside one source currency, so callers must narrow `rows` to that currency first — amounts are
+// never compared or ordered across currencies here either.
 export const inSortOrder = (rows: LiveListingRow[], sort: string | null): LiveListingRow[] => {
   const ordered = byIdOrder(rows);
   if (sort === "year-desc") {
@@ -148,6 +181,14 @@ export const inSortOrder = (rows: LiveListingRow[], sort: string | null): LiveLi
 
   if (sort === "mileage-desc") {
     return ordered.sort((left, right) => right.mileage - left.mileage || left.id - right.id);
+  }
+
+  if (sort === "price-asc") {
+    return ordered.sort((left, right) => Number(left.price) - Number(right.price) || left.id - right.id);
+  }
+
+  if (sort === "price-desc") {
+    return ordered.sort((left, right) => Number(right.price) - Number(left.price) || left.id - right.id);
   }
 
   return ordered;

@@ -14,7 +14,8 @@ namespace LacunaAuto.Web.Client.Services;
 /// dropped instead of being forwarded, which keeps a hand-written or stale link from producing a
 /// request the API would answer with a 400 ProblemDetails, and keeps every control in the UI in
 /// step with the request that was really made. Dependent values follow the same API rules the
-/// screen already enforces: a model needs a make, and a price bound needs its source currency.
+/// screen already enforces: a model needs a make, and a price bound or a price ordering needs its
+/// source currency.
 /// </summary>
 public sealed record ListingsAppliedQuery(
     string? Make,
@@ -43,7 +44,9 @@ public sealed record ListingsAppliedQuery(
     private const int _maxPriceFractionalDigits = 2;
     private const int _currencyCodeLength = 3;
 
-    private static readonly string[] _supportedSorts = ["year-desc", "year-asc", "mileage-asc", "mileage-desc"];
+    private static readonly string[] _supportedSorts =
+        ["year-desc", "year-asc", "mileage-asc", "mileage-desc", "price-asc", "price-desc"];
+    private static readonly string[] _priceSorts = ["price-asc", "price-desc"];
 
     /// <summary>
     /// Reads the contract out of a full URL (absolute or app-relative). Unknown parameter names
@@ -69,13 +72,19 @@ public sealed record ListingsAppliedQuery(
 
         var currency = ReadCurrency(values);
         var (priceFrom, priceTo) = ReadPriceBounds(values);
+        var sort = ReadSort(values);
 
-        // An amount is only comparable inside the currency it was entered for, and the API rejects
-        // a price bound without one, so both bounds go with the currency that made them mean anything.
+        // An amount is only comparable inside the currency it was entered for, and the API rejects a
+        // price bound or a price ordering without one, so both travel with the currency that made
+        // them mean anything.
         if (currency is null)
         {
             priceFrom = null;
             priceTo = null;
+            if (Array.IndexOf(_priceSorts, sort) >= 0)
+            {
+                sort = null;
+            }
         }
 
         return new ListingsAppliedQuery(
@@ -93,7 +102,7 @@ public sealed record ListingsAppliedQuery(
             currency,
             priceFrom,
             priceTo,
-            ReadSort(values),
+            sort,
             ReadPage(values));
     }
 

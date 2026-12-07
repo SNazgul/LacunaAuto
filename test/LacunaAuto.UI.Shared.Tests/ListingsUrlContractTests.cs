@@ -150,6 +150,7 @@ public sealed class ListingsUrlContractTests
     [InlineData("transmission=2")]
     [InlineData("sort=relevance")]
     [InlineData("sort=")]
+    [InlineData("sort=price-ascending")]
     [InlineData("page=0")]
     [InlineData("page=-3")]
     [InlineData("page=abc")]
@@ -227,6 +228,39 @@ public sealed class ListingsUrlContractTests
         Assert.Equal("EUR", composed.Currency);
         Assert.Equal(20000m, composed.PriceFrom);
         Assert.Null(composed.PriceTo);
+    }
+
+    // A price ordering ranks amounts, and amounts are only comparable inside the currency they were
+    // entered in, so a link that names a price ordering with no currency keeps neither the ordering
+    // nor a rewritten link that promises one the screen cannot request.
+    [Theory]
+    [InlineData("sort=price-asc", "/listings")]
+    [InlineData("sort=price-desc&currency=", "/listings")]
+    [InlineData("sort=price-desc&currency=EU", "/listings")]
+    [InlineData("sort=price&currency=USD", "/listings?currency=USD")]
+    [InlineData("sort=price-asc&currency=usd", "/listings?currency=USD&sort=price-asc")]
+    public void Parse_RequiresACurrencyForAPriceSort(string parameter, string expectedUrl)
+    {
+        var query = ListingsAppliedQuery.Parse($"/listings?{parameter}");
+
+        Assert.Equal(expectedUrl, query.BuildUrl());
+    }
+
+    // A price ordering and its currency are one applied state: a link the screen wrote reads back as
+    // the same request, which is what makes a refresh, a shared link, and Back/Forward agree.
+    [Fact]
+    public void Parse_And_Build_RoundTripAPriceSortWithItsCurrency()
+    {
+        var written = ListingsAppliedQuery.Parse(
+            "/listings?make=Tesla&currency=UAH&priceFrom=1000000&priceTo=1520000.50&sort=price-desc&page=2");
+        var link = written.BuildUrl();
+        var read = ListingsAppliedQuery.Parse(link);
+
+        Assert.Equal("UAH", written.Currency);
+        Assert.Equal("price-desc", written.Sort);
+        Assert.Equal("/listings?make=Tesla&currency=UAH&priceFrom=1000000&priceTo=1520000.50&sort=price-desc&page=2", link);
+        Assert.Equal(written, read);
+        Assert.Equal(link, read.BuildUrl());
     }
 
     [Theory]

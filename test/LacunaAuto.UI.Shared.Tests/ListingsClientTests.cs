@@ -183,11 +183,70 @@ public sealed class ListingsClientTests
         Assert.Equal(8, Assert.Single(page.Items).Id);
     }
 
+    // The two price directions belong to the paged route as well, and the client sends them exactly as
+    // the API and the Web proxy name them, next to the currency the ordering compares inside of.
+    [Theory]
+    [InlineData("price-asc")]
+    [InlineData("price-desc")]
+    public async Task GetListingsPage_ShouldAppendPriceSortQueryNextToItsCurrency(string sort)
+    {
+        using var http = CreateHttpClient(request =>
+        {
+            Assert.Equal("/api/listings/page", request.RequestUri!.AbsolutePath);
+            Assert.Equal($"?sort={sort}&page=2&pageSize=8&currency=UAH&priceFrom=1000000", request.RequestUri.Query);
+            return JsonResponse($$"""
+                {
+                  "items": [{{_cardJson}}],
+                  "page": 2,
+                  "pageSize": 8,
+                  "totalCount": 9,
+                  "totalPages": 2
+                }
+                """);
+        });
+        var service = new ListingsClient(http);
+
+        var page = await service.GetListingsPageAsync(
+            null, null, sort, null, null, null, null, 2, 8, null, null, null, null, null, "UAH", 1000000m, null,
+            TestContext.Current.CancellationToken);
+        Assert.Equal(2, page.Page);
+        Assert.Equal(9, page.TotalCount);
+        Assert.Equal(8, Assert.Single(page.Items).Id);
+    }
+
+    // The client is not a second gate for the currency rule: a price ordering travels under its own
+    // name exactly like a price amount does, so a request that names no currency is answered by the
+    // API's own 400 ProblemDetails instead of being quietly reordered in the browser.
+    [Theory]
+    [InlineData("price-asc")]
+    [InlineData("price-desc")]
+    public async Task GetListingsPage_ShouldForwardPriceSortWithoutACurrencySoTheApiCanRejectIt(string sort)
+    {
+        using var http = CreateHttpClient(request =>
+        {
+            Assert.Equal("/api/listings/page", request.RequestUri!.AbsolutePath);
+            Assert.Equal($"?sort={sort}&page=1&pageSize=8", request.RequestUri.Query);
+            return new HttpResponseMessage(HttpStatusCode.BadRequest)
+            {
+                Content = new StringContent(
+                    """{"title":"Invalid listings filters.","detail":"Query parameter 'currency' is required when 'sort' requests price ordering.","traceId":"trace"}""",
+                    Encoding.UTF8,
+                    "application/problem+json")
+            };
+        });
+
+        var exception = await Assert.ThrowsAsync<HttpRequestException>(() =>
+            new ListingsClient(http).GetListingsPageAsync(
+                null, null, sort, null, null, null, null, 1, 8, null, null, null, null, null, null, null, null,
+                TestContext.Current.CancellationToken));
+        Assert.Equal(HttpStatusCode.BadRequest, exception.StatusCode);
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData("   ")]
     [InlineData("newest")]
-    [InlineData("price-asc")]
+    [InlineData("price")]
     public async Task GetListingsPage_ShouldOmitSortQueryWhenValueIsBlankOrUnsupported(string sort)
     {
         using var http = CreateHttpClient(request =>

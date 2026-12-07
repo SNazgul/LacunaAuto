@@ -13,6 +13,8 @@ public sealed class ListingsClient(HttpClient httpClient)
     private const string _sortYearAsc = "year-asc";
     private const string _sortMileageAsc = "mileage-asc";
     private const string _sortMileageDesc = "mileage-desc";
+    private const string _sortPriceAsc = "price-asc";
+    private const string _sortPriceDesc = "price-desc";
     private const int _maximumPageSize = 24;
 
     private readonly HttpClient _httpClient = httpClient;
@@ -454,8 +456,10 @@ public sealed class ListingsClient(HttpClient httpClient)
         return normalizedSort is _sortYearDesc or _sortYearAsc ? normalizedSort : null;
     }
 
-    // Mileage ordering exists only on the paged route, so the Home route keeps its year-only
-    // normalization and an unsupported value is left out of the request.
+    // Mileage and price ordering exist only on the paged route, so the Home route keeps its
+    // year-only normalization and an unsupported value is left out of the request. A price sort
+    // travels on its own name, exactly like a price bound: the API stays the only validation point,
+    // so a price ordering that names no currency is answered by its 400 ProblemDetails.
     private static string? NormalizePagedSort(string? sort)
     {
         if (string.IsNullOrWhiteSpace(sort))
@@ -465,6 +469,7 @@ public sealed class ListingsClient(HttpClient httpClient)
 
         var normalizedSort = sort.Trim();
         return normalizedSort is _sortYearDesc or _sortYearAsc or _sortMileageAsc or _sortMileageDesc
+            or _sortPriceAsc or _sortPriceDesc
             ? normalizedSort
             : null;
     }
