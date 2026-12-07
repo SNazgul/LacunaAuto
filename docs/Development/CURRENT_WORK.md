@@ -15,15 +15,21 @@ Continue milestone 2 browsing with shareable Listings state for published listin
 - [x] Integrate the optional localized body type filter through the `/listings` UI, Web proxy, API, and published-only query; verify the nullable-column migration against an old-schema database, combined filtering before count and paging, EN/UK/RU localization, and 390/768/1440 px browser behavior.
 - [x] Integrate a published-catalog currency selector and optional inclusive price bounds through `/listings`, Web proxy, and the published-only API query; verify source-currency comparison, combined filtering, validation, chips, EN/UK/RU localization, and populated 390/768/1440 px browser states.
 - [x] Carry the applied Listings browse state in the `/listings` URL and restore the same request, selections, page, and result position from links, refresh, history, and details return; verify it at mobile and desktop widths.
+- [x] Add automated live browser regressions for body type, source-currency price bounds, and composed browse-state return through Web, API, and an isolated PostgreSQL database.
 
 Keep the next change as a small end-to-end slice. Authentication, listing management, photo upload/storage, chat, and Hybrid work remain separate.
 
 ## Next
 
-Review and integrate task 25 before selecting another browsing slice. Keep prices in each listing's original currency until real conversion is explicitly implemented.
+Review and integrate task 26 before selecting another browsing slice. Keep prices in each listing's original currency until real conversion is explicitly implemented.
 
 ## Recently Completed
 
+- Task 26 live catalog browser regressions verified locally on 2026-12-07 on `codex/task26-live-catalog`.
+  - `e2e/live/` starts its own Web host and API against a run-unique PostgreSQL 17 database. The fixture has 24 published and 2 unpublished listings, with boundary prices in USD/EUR and enough composed matches for page 2. Setup verifies the exact published rows and make/location/currency facets through the Web proxy before the browser cases run. The nine Playwright cases exercise body type choices, inclusive price bounds in the selected source currency, direct links, refresh, Back/Forward, details return to page 2, published-only counts/pages/facets, and unpublished details 404 at 390 and 1440 px. Existing mocked error scenarios remain in the separate `npm test` suite.
+  - Reproducible local path: from `e2e/`, run `npm ci`, then `npm run test:fixture-safety` and `npm run test:live`. On this Windows host, two full container-mode `npm run test:live` runs passed **9/9** each with `retries: 0`, using distinct temporary databases; a third full run passed **9/9** in endpoint mode against a separate PostgreSQL admin container using `LIVE_E2E_PG_ADMIN_HOST=127.0.0.1`, `LIVE_E2E_PG_ADMIN_PORT=15432`, `LIVE_E2E_PG_ADMIN_USER=postgres`, `LIVE_E2E_PG_ADMIN_PASSWORD=root`, and `LIVE_E2E_PG_ADMIN_DATABASE=postgres`. `npm run test:fixture-safety` passed **9/9**. Container-mode cleanup proofs confirmed removal of each run's container and volume and closure of port 5433; endpoint-mode proof confirmed removal of its database and role and refusal of a fresh connection. The admin probe container was also stopped and removed.
+  - The `live-e2e` job in `.github/workflows/qwen-ui-review.yml` checks out the exact PR head, runs the fixture-safety and live suites against a run-unique database/role on the bootstrapped Windows PostgreSQL service, and uploads the Playwright report and cleanup proof even on failure. The existing Qwen UI Review job retains its mocked regression suite and review artifact; the new live job is a required input to the published result. PR CI remains to be verified after opening the PR.
+  - On this Windows host with .NET SDK `10.0.402`, `dotnet restore LacunaAuto.sln` and `dotnet build LacunaAuto.sln` passed, and `dotnet test LacunaAuto.sln` passed **452/452**. No product code, product scope, or roadmap was changed.
 - Task 25 Listings return state verified on 2026-12-06 on `codex/25-listings-return-state`.
   - `/listings` writes only applied make/model/location, keyword, year/mileage/fuel/transmission/body type, source-currency price, sort, and page to a canonical URL. Draft text stays local and sends no listings request. A direct link, refresh, Back/Forward, and the details return path restore the applied request and controls. The first applied change preserves the plain `/listings` history entry; an invalid page still recovers once to the last available page and replaces that URL.
   - Opening a card remembers the listings URL and card position for the details return control. The returned page scrolls the card into view when it is still present. A direct details visit without remembered browse state returns to `/listings`.
@@ -264,9 +270,9 @@ Review and integrate task 25 before selecting another browsing slice. Keep price
 - Shared Razor UI foundation, seed-data Home/Listings/Details, localization, and persisted preferences are in place.
 - Production data decision: PostgreSQL on the server; all image files will be stored separately in Backblaze B2.
 
-## Known Issue
+## Environment Notes
 
-`dotnet restore LacunaAuto.sln`, `dotnet build LacunaAuto.sln`, and `dotnet test LacunaAuto.sln` currently fail in this environment with `NETSDK1147` because required MAUI Android workloads are not installed for `LacunaAuto.Hybrid` / `LacunaAuto.Frontend` target frameworks.
+The earlier `NETSDK1147` missing `maui-android` workload blocker did not reproduce on the Windows host on 2026-12-07 with .NET SDK `10.0.402`: full-solution restore, build, and test all passed. Earlier task records above retain the results observed at their dates.
 
 The previously documented `dotnet test LacunaAuto.sln` VSTest blocker did **not** reproduce: on 2026-10-19 with .NET SDK `10.0.401`, `dotnet test LacunaAuto.sln` reported `Test run summary: Passed!` for both `LacunaAuto.Api.Test` and `LacunaAuto.UI.Shared.Tests` (0 failed). No test-infrastructure change was made.
 

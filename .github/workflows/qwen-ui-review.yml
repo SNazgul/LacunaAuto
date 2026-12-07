@@ -455,9 +455,109 @@ jobs:
             exit $exitCode
           }
 
+  live-e2e:
+    name: Live catalog E2E on exact PR SHA
+    needs: prepare
+    runs-on: windows-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    env:
+      # Endpoint mode: the bootstrapped Windows PostgreSQL service is used only as a host, and the
+      # harness creates its own run-unique database plus role inside it and drops them again.
+      LIVE_E2E_PG_ADMIN_HOST: 127.0.0.1
+      LIVE_E2E_PG_ADMIN_PORT: "5432"
+      LIVE_E2E_PG_ADMIN_USER: postgres
+      LIVE_E2E_PG_ADMIN_PASSWORD: root
+      LIVE_E2E_PG_ADMIN_DATABASE: postgres
+    outputs:
+      live_suite_result: ${{ steps.live_suite.outcome }}
+    steps:
+      - name: Checkout exact PR head
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.head_sha }}
+          clean: true
+          persist-credentials: false
+
+      - name: Set up .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
+
+      - name: Install E2E dependencies
+        shell: pwsh
+        working-directory: e2e
+        run: |
+          npm ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          npx playwright install chromium
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Bootstrap PostgreSQL service (Windows)
+        shell: pwsh
+        run: |
+          .\.github\scripts\bootstrap-postgres-windows.ps1 -SuperuserPassword "root"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Check live fixture ownership safety
+        shell: pwsh
+        working-directory: e2e
+        run: |
+          npm run test:fixture-safety
+          exit $LASTEXITCODE
+
+      - name: Run live catalog suite (npm run test:live)
+        id: live_suite
+        shell: pwsh
+        working-directory: e2e
+        run: |
+          npm run test:live
+          exit $LASTEXITCODE
+
+      - name: Print live setup and cleanup evidence
+        if: always()
+        shell: pwsh
+        run: |
+          foreach ($path in @("e2e\live-e2e-report.json", "e2e\e2e-artifacts-live\live-cleanup.json")) {
+            if (Test-Path $path) {
+              Write-Host "===== $path ====="
+              Get-Content $path -Raw
+            }
+            else {
+              Write-Host "===== $path ===== not written by this run"
+            }
+          }
+
+          foreach ($log in @("e2e\e2e-artifacts-live\api.log", "e2e\e2e-artifacts-live\web.log")) {
+            if (Test-Path $log) {
+              Write-Host "===== tail $log ====="
+              Get-Content $log -Tail 60
+            }
+          }
+
+      - name: Upload live E2E evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-e2e-${{ github.run_id }}
+          path: |
+            e2e/live-e2e-report.json
+            e2e/e2e-artifacts-live/
+          if-no-files-found: warn
+          retention-days: 14
+
   publish:
     name: Publish review to PR
-    needs: [prepare, review]
+    needs: [prepare, review, live-e2e]
     if: always() && needs.prepare.result == 'success'
     runs-on: ubuntu-latest
     permissions:
@@ -479,14 +579,17 @@ jobs:
           RUNNER_EXIT: ${{ needs.review.outputs.runner_exit }}
           MODEL_RESULT: ${{ needs.review.outputs.model_result }}
           REVIEW_JOB_RESULT: ${{ needs.review.result }}
+          LIVE_E2E_JOB_RESULT: ${{ needs['live-e2e'].result }}
         with:
           github-token: ${{ github.token }}
           script: |
             const fs = require('fs');
 
             const result = process.env.MODEL_RESULT || 'ERROR';
+            const liveJobResult = process.env.LIVE_E2E_JOB_RESULT || 'unknown';
             const conclusion =
-              result === 'PASS' && process.env.RUNNER_EXIT === '0' && process.env.REVIEW_JOB_RESULT === 'success' ? 'success' :
+              result === 'PASS' && process.env.RUNNER_EXIT === '0' && process.env.REVIEW_JOB_RESULT === 'success' &&
+              liveJobResult === 'success' ? 'success' :
               'failure';
 
             const runUrl =
@@ -507,6 +610,7 @@ jobs:
               '- Tested SHA: `' + process.env.HEAD_SHA + '`',
               '- Runner exit: `' + (process.env.RUNNER_EXIT || 'unknown') + '`',
               '- Review job: `' + process.env.REVIEW_JOB_RESULT + '`',
+              '- Live catalog E2E job: `' + liveJobResult + '` (artifact: live-e2e-' + context.runId + ')',
               '- Workflow run: ' + runUrl
             ].join('\n');
 
@@ -535,6 +639,7 @@ jobs:
           RUNNER_EXIT: ${{ needs.review.outputs.runner_exit }}
           MODEL_RESULT: ${{ needs.review.outputs.model_result }}
           REVIEW_JOB_RESULT: ${{ needs.review.result }}
+          LIVE_E2E_JOB_RESULT: ${{ needs['live-e2e'].result }}
         with:
           github-token: ${{ github.token }}
           script: |
@@ -566,6 +671,7 @@ jobs:
               '- Base SHA: `' + process.env.BASE_SHA + '`',
               '- Runner exit: `' + (process.env.RUNNER_EXIT || 'unknown') + '`',
               '- Review job: `' + process.env.REVIEW_JOB_RESULT + '`',
+              '- Live catalog E2E job: `' + (process.env.LIVE_E2E_JOB_RESULT || 'unknown') + '` (report: e2e/live-e2e-report.json, cleanup proof: e2e/e2e-artifacts-live/live-cleanup.json in the live-e2e-' + context.runId + ' artifact)',
               '- Workflow run: ' + runUrl,
               ''
             ].join('\n');

@@ -3,10 +3,16 @@
   "description": "UI automation (E2E) tests for the LacunaAuto Blazor Web App browsing UI",
   "scripts": {
     "test": "playwright test",
-    "test:negative": "playwright test --config=negative/negative.config.ts"
+    "test:negative": "playwright test --config=negative/negative.config.ts",
+    "test:live": "playwright test --config=live/live.config.ts",
+    "test:fixture-safety": "node --test live/setup/resource-ownership.test.ts"
   },
   "dependencies": {
     "@playwright/test": "^1.50.0",
+    "pg": "^8.23.1",
     "playwright": "^1.50.0"
+  },
+  "devDependencies": {
+    "@types/pg": "^8.23.1"
   }
 }

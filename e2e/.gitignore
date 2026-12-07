@@ -1,6 +1,9 @@
 node_modules/
 e2e-artifacts/
 e2e-artifacts-negative/
+e2e-artifacts-live/
 e2e-report.json
+live-e2e-report.json
 test-results/
 qwen-reviews/
+live/.live-run.json

@@ -48,6 +48,8 @@ Web-to-API forwarding path and JSON 404 behavior without interception.
 cd e2e
 npm test            # full suite (specs/)
 npm run test:negative   # fault-injection checks, EXPECTED to fail (see below)
+npm run test:live       # live catalog suite: real Web/API + isolated PostgreSQL (see live/ below)
+npm run test:fixture-safety   # live fixture ownership checks, no Docker/PostgreSQL/browser needed
 ```
 
 Override the target origin with `E2E_BASE_URL` (read by both config files):
@@ -124,6 +126,147 @@ is not actually checking what it claims:
 
 The fault injection lives only in `negative/`; normal runs are unaffected.
 
+## Live catalog suite (`live/`)
+
+`npm run test:live` (that is `playwright test --config=live/live.config.ts`)
+runs 9 cases against the **real path**: Chromium -> `LacunaAuto.Web` proxy ->
+`LacunaAuto.Api` -> an **isolated PostgreSQL** database. It is separate from
+`specs/` on purpose: the mocked suite pins the Development seed (`8 results`)
+and must keep running without Docker, so the live cases never change what
+`npm test` means.
+
+What these cases prove that mocks cannot: a body type choice narrows to exactly
+its published rows at 1440 px and 390 px; a price bound is an **inclusive**
+comparison inside the one source currency it is paired with (a USD bound never
+matches the same amount held in EUR); a composed
+`/listings?bodyType=SUV&currency=USD&priceFrom=20000&priceTo=60000&sort=year-asc&page=2`
+link restores its filters, chips, control values, page window and request after
+a reload, a browser Back/Forward step, and a details round trip; and an
+unpublished row never enters the results, the facet option lists, the count, or
+the paging - while `/api/listings/{id}` answers 404 for it.
+
+Prerequisites and how the isolated database is created:
+
+- **Default (container) mode**: `docker` on PATH and a free loopback port. The
+  harness runs its own `postgres:17-alpine` container named
+  `lacunaauto-<runId>` with its own named volume on `127.0.0.1:5433`
+  (`LIVE_E2E_PG_PORT`). Before `docker run` it checks **both** names
+  (`docker ps -a` and `docker volume ls`) and refuses to start if either one
+  already exists - `docker run` reuses an existing named volume silently, so the
+  volume check is what stops a run from later removing a volume it never made.
+- **Endpoint mode**: set `LIVE_E2E_PG_ADMIN_HOST`, `LIVE_E2E_PG_ADMIN_PORT`,
+  `LIVE_E2E_PG_ADMIN_USER`, `LIVE_E2E_PG_ADMIN_PASSWORD` (and optionally
+  `LIVE_E2E_PG_ADMIN_DATABASE`, default `postgres`). The server is used only as
+  a host: the harness creates a run-unique database **and role**
+  (`lacunaauto_live_<runId>`), and refuses to start if either name already
+  exists. It never touches `lacunaauto` or the Development database.
+- The harness builds and starts its own API (port 5333,
+  `LIVE_E2E_API_PORT`) and Web host (port 5232, `LIVE_E2E_WEB_PORT`), fails if
+  either port is already occupied, and points the Web host's
+  `ListingsApi__BaseUrl` at its own API. `LIVE_E2E_BASE_URL` may point the
+  browser at a Web host the harness already started; the run still refuses to
+  continue if the descriptor's origin differs.
+- Before building, the harness runs `dotnet clean` on
+  `src/LacunaAuto.Web/LacunaAuto.Web.Client` and `src/LacunaAuto.Web/LacunaAuto.Web`.
+  A Debug build reused across machines keeps stale artifacts, and the observed
+  failure was a Blazor scoped-CSS mismatch (`b-iioj4x6484` in the rendered
+  markup next to `b-r9y3ctl1hq` in the served stylesheet): the mobile filter
+  trigger and the desktop sidebar then rendered at the wrong breakpoint and every
+  case failed. Cleaning first makes the run build the assets it actually serves.
+  If the same checkout is used on another OS, run `npm ci` in `e2e/` as well:
+  `node_modules` created on Linux holds CLI shims that Windows cannot execute.
+
+Ownership of what is removed (`live/setup/resource-ownership.ts`): the run
+descriptor records, step by step, which resources this run really created
+(`databaseCreated`, `roleCreated`, `containerCreated`, `volumeCreated`) and which
+names it found already present (`preexistingNames`). Every removal command is
+chosen from that record and never from a target name, so a run that refused to
+attach removes nothing, and a run whose creation stopped half way (role created,
+database creation failed) drops exactly the resource it made. A name this run did
+not create is never dropped, and the proof asserts it is **still present**. A
+descriptor with no ownership record fails closed: nothing is removed.
+`npm run test:fixture-safety` (that is
+`node --test live/setup/resource-ownership.test.ts`) checks these decisions with
+9 cases and needs no Docker, PostgreSQL, or browser.
+
+No fallback exists. `live/specs/*` call `readVerifiedLiveDescriptor()`, which
+throws unless globalSetup wrote a run descriptor whose catalog was verified
+row-by-row through the Web proxy (published count, exact ordered ids, no
+unpublished leak, and the make/location/currency facets). A missing Docker, a
+missing admin endpoint, a busy port, a build failure, or a catalog that is not
+exactly the fixture fails the run before the first browser assertion. When setup
+fails, the teardown still runs, and the setup error and the cleanup result are
+reported together instead of the cleanup error replacing the reason the run
+refused.
+
+`live/live-catalog.ts` is the single source of both the data and the
+expectations: the 8 Development seed rows mirrored from
+`DevelopmentListingsSeeder.cs`, plus 18 live-only rows (16 published, ids
+9001-9016, and 2 unpublished, 9017-9018) written with explicit ids after the API
+applies its migrations. 24 published rows -> 3 pages of 8; 9017 would match the
+composed body/currency/price filter, and 9018 is the only GBP row and the only
+`Pickup` row, so `Pickup` must narrow to an empty published catalog.
+
+Teardown stops only the processes this run started (verified: ports closed) and
+removes only the resources its ownership record proves it created, then re-reads
+the real state: `pg_database`, `pg_roles`, a fresh connection attempt to the
+dropped database (must be refused), no `lacunaauto_live_*` database left that the
+run cannot account for, `docker ps -a`, `docker volume ls`, and the port it
+opened. Every check - including "this run created nothing, so nothing was
+removed" and "the pre-existing name is still present" - is written to
+`e2e-artifacts-live/live-cleanup.json`; a failed check fails the run.
+
+The live config uses `workers: 1`, `fullyParallel: false` and `retries: 0` so a
+flaky live case surfaces as a failure instead of being hidden by a retry, and
+writes `e2e/live-e2e-report.json`. Re-run the suite to check stability - each
+run uses a new database name and removes it again.
+
+## Live suite in CI (exact path)
+
+`.github/workflows/qwen-ui-review.yml` has a dedicated job
+**`Qwen UI Review` → `Live catalog E2E on exact PR SHA` (`live-e2e`)** that runs
+this suite:
+
+```text
+jobs.live-e2e.steps:
+  Checkout exact PR head (actions/checkout@v4, ref: ${{ needs.prepare.outputs.head_sha }})
+  Set up .NET 10 / Set up Node.js 22 (npm cache on e2e/package-lock.json)
+  npm ci && npx playwright install chromium
+  .\.github\scripts\bootstrap-postgres-windows.ps1 -SuperuserPassword "root"
+  npm run test:fixture-safety
+  npm run test:live                     # playwright test --config=live/live.config.ts
+  Print live setup and cleanup evidence
+  Upload live E2E evidence (actions/upload-artifact@v4, if: always())
+```
+
+It runs on `windows-latest` on the locked PR head SHA, uses the existing Windows
+PostgreSQL service bootstrap (admin `postgres` at `127.0.0.1:5432`, password
+`root`) and **endpoint mode**, so the harness creates its own run-unique database
+and role (`lacunaauto_live_<runId>`) inside that server and drops them again; it
+never touches `lacunaauto`. The step environment is
+`LIVE_E2E_PG_ADMIN_HOST=127.0.0.1`, `LIVE_E2E_PG_ADMIN_PORT=5432`,
+`LIVE_E2E_PG_ADMIN_USER=postgres`, `LIVE_E2E_PG_ADMIN_PASSWORD=root`,
+`LIVE_E2E_PG_ADMIN_DATABASE=postgres`. A failed `npm run test:live` fails the
+job, which fails the workflow and marks the published `Qwen UI Review` check run
+as a failure (`needs: [prepare, review, live-e2e]`); the Qwen review artifact
+upload and the PR comment are unchanged.
+
+Setup and cleanup evidence is inspectable from CI twice: the `Print live setup
+and cleanup evidence` step prints `e2e/live-e2e-report.json`,
+`e2e/e2e-artifacts-live/live-cleanup.json` and the tails of the harness'
+`api.log` / `web.log` into the job log, and the `Upload live E2E evidence` step
+publishes the same files as the `live-e2e-<run_id>` artifact (`if: always()`, so
+a failing run still leaves its cleanup proof). The separate
+`qwen-ui-review-<run_id>` artifact is untouched.
+
+The **`Run Qwen review on exact PR SHA`** job keeps running the ordinary mocked
+suite: `tools/LacunaAuto.QwenUiTester` calls `playwright test` against the Web
+host it starts (`http://127.0.0.1:5132/`) and preserves `e2e-report.json`, and it
+also runs `node --test e2e/tools/qwen-browser-probe.test.mjs`. So a CI run now
+executes two Playwright suites: the mocked one inside the review job, and the
+live one in `jobs.live-e2e`.
+
+
 ## Isolation and locale assumptions
 
 - Playwright creates a **fresh BrowserContext per test**, so `localStorage` does
@@ -152,5 +295,7 @@ The fault injection lives only in `negative/`; normal runs are unaffected.
   screenshot-diffing is used.
 - Filters, sorting, selling, and chat remain outside this slice. The API-backed
   empty/error/loading states are now covered; full visual acceptance remains a
-  separate review. The API tests cover publication filtering; the browser suite
-  does not modify the Development database or create unpublished fixtures.
+  separate review. In `specs/` the browser suite does not modify the Development
+  database or create unpublished fixtures - publication filtering with a real
+  database and unpublished fixture rows is exercised by the live suite in
+  `live/` instead.
