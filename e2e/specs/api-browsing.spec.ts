@@ -774,7 +774,16 @@ test("Web forwards mileage sorting only on the paged listings route", async ({ r
     expect(yearStillSorted.status()).toBe(200);
     expect((await yearStillSorted.json()).totalCount).toBe(cards.length);
 
-    const unsupported = await request.get(absoluteUrl(`/api/listings/page?sort=price-${direction}&page=1&pageSize=8`));
+    // Price ordering is now a supported paged mode, but it requires a source currency. The Web
+    // proxy must preserve the API's ProblemDetails for either direction without one.
+    const priceWithoutCurrency = await request.get(absoluteUrl(`/api/listings/page?sort=price-${direction}&page=1&pageSize=8`));
+    expect(priceWithoutCurrency.status()).toBe(400);
+    expect(priceWithoutCurrency.headers()["content-type"]).toContain("application/problem+json");
+    const priceProblem = await priceWithoutCurrency.json();
+    expect(priceProblem.title).toBe("Invalid listings filters.");
+    expect(priceProblem.traceId).toBeTruthy();
+
+    const unsupported = await request.get(absoluteUrl(`/api/listings/page?sort=price-${direction}ending&page=1&pageSize=8`));
     expect(unsupported.status()).toBe(200);
     expect((await unsupported.json()).items.map((card: { id: number }) => card.id)).toEqual(defaultOrderedIds);
   }
