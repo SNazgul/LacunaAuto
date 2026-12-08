@@ -219,6 +219,12 @@
   <data name="ContactSeller" xml:space="preserve">
     <value>Зв'язатися з продавцем</value>
   </data>
+  <data name="ListingPhoneLabel" xml:space="preserve">
+    <value>Телефон</value>
+  </data>
+  <data name="CallListingPhone" xml:space="preserve">
+    <value>Подзвонити {0}</value>
+  </data>
   <data name="Call" xml:space="preserve">
     <value>Подзвонити</value>
   </data>

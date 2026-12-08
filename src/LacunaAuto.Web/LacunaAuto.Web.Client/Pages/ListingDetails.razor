@@ -103,23 +103,15 @@
                     <p>@Localizer["ListingPlaceholderDescription", _listing.Year, _listing.Make, _listing.Model]</p>
                 </div>
 
-                <div class="contact-section">
-                    <h3>@Localizer["ContactSeller"]</h3>
-                    <div class="contact-buttons">
-                        <button class="contact-button primary" type="button" disabled>
-                            <svg viewBox="0 0 24 24" aria-hidden="true">
-                                <path d="M6.5 4.5c0 7.2 5.8 13 13 13l1.8-2.9-3.7-1.4-1.8 1.7a10.7 10.7 0 0 1-6.7-6.7l1.7-1.8-1.4-3.7L6.5 4.5Z" />
-                            </svg>
-                            <span>@Localizer["Call"]</span>
-                        </button>
-                        <button class="contact-button secondary" type="button" disabled>
-                            <svg viewBox="0 0 24 24" aria-hidden="true">
-                                <path d="M5 6.5A2.5 2.5 0 0 1 7.5 4h9A2.5 2.5 0 0 1 19 6.5v6A2.5 2.5 0 0 1 16.5 15H10l-3.5 3V15h-1A2.5 2.5 0 0 1 3 12.5v-6A2.5 2.5 0 0 1 5.5 4" />
-                            </svg>
-                            <span>@Localizer["Message"]</span>
-                        </button>
-                    </div>
-                </div>
+                @if (_phoneContact is not null)
+                {
+                    <section class="listing-contact" aria-labelledby="listing-contact-heading">
+                        <h2 id="listing-contact-heading">@Localizer["ListingPhoneLabel"]</h2>
+                        <a class="listing-phone"
+                           href="@_phoneContact.TelUri"
+                           aria-label="@Localizer["CallListingPhone", _phoneContact.DisplayText]">@_phoneContact.DisplayText</a>
+                    </section>
+                }
             </div>
         </div>
     }
@@ -133,6 +125,10 @@
     private UserPreferences? _preferences { get; set; }
 
     private VehicleListingDetailsModel? _listing;
+
+    // The contact this screen may offer, derived once from the loaded listing so the number and the
+    // address shown for it cannot drift apart. Null when the listing offers none it can use.
+    private ListingPhoneContact? _phoneContact;
 
     private CancellationTokenSource? _requestCancellation;
     private bool _isLoading = true;
@@ -149,12 +145,14 @@
         _isLoading = true;
         _hasError = false;
         _listing = null;
+        _phoneContact = null;
         try
         {
             var listing = await BrowsingApi.GetListingAsync(Id, cancellation.Token);
             if (!cancellation.IsCancellationRequested)
             {
                 _listing = listing;
+                _phoneContact = PhoneContactFormatter.TryBuild(listing?.PublicPhone);
             }
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)

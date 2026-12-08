@@ -27,6 +27,11 @@ Continue from the verified published browsing slice. Keep prices in each listing
 
 ## Recently Completed
 
+- Task 31 public contact verified locally on 2026-12-09.
+  - A nullable listing-owned phone is available on anonymous published Details through the API and Web proxy. Listings without a stored phone keep their existing response shape. Catalog payloads omit the field. An unpublished listing with a stored phone returns 404.
+  - Details replaces the disabled contact placeholders with one localized telephone link for a usable phone. Chromium verified EN/UK/RU, published listings with a usable, missing or malformed phone, and unpublished listings at 390 and 1440 CSS pixels through Web, API, and isolated PostgreSQL 17.
+  - Windows solution restore and build passed, with 532/532 tests. Fixture ownership checks passed 9/9 and the live suite passed 34/34. Run `live_20261208230036_luhgim` verified cleanup of both hosts, their ports, and its PostgreSQL container and volume. See [Listing Details](../Product/Screens/ListingDetailsPage.md).
+
 - Task 30 accepted Roadmap milestone 2 on 2026-12-08 at baseline `9dccfba0afd45b5289dce6845a768b218926f082`.
   - A fresh, isolated PostgreSQL 17 database applied EF Core migrations and the Development seed. The catalog guard confirmed 24 published and two unpublished listings, with 17 ordered photo rows. The direct public API and Web proxy returned the same published IDs. Each unpublished details request returned 404 through both paths.
   - Chromium exercised Home, Listings, and Listing Details at 390 and 1440 px against the real hosts. Home rendered all 24 published rows and opened the separately inserted Renault Megane fixture (ID 9016). The combined make/model, year, mileage, fuel, and transmission filter selected that row. A reversed year range returned 400 ProblemDetails with a trace ID. The live catalog cases exercised composed filtering, pagination, sorting, source-currency price, and history/details return. Gallery cases checked photo order, cover parity, keyboard selection, unpublished visibility, and fallbacks at 390, 768, and 1440 px.

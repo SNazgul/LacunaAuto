@@ -541,6 +541,8 @@ export type FixtureInsertSummary = {
   // Every ordered photo row the isolated database now holds, including the ones the API's own
   // Development seed wrote.
   photoRows: number;
+  // Every listing row that carries a contact, including the ones the Development seed wrote.
+  contactRows: number;
 };
 
 export type FixtureInsertRow = {
@@ -557,6 +559,7 @@ export type FixtureInsertRow = {
   bodyType: string | null;
   location: string | null;
   imageUrl: string | null;
+  publicPhone: string | null;
   isNew: boolean;
   isPublished: boolean;
 };
@@ -592,13 +595,14 @@ export const insertFixtureRows = async (
       const inserted = await client.query(
         `INSERT INTO vehicle_listings (
             id, make, model, trim_or_variant, year, price, original_currency_code,
-            mileage, fuel_type, transmission, body_type, location, image_url, is_new, is_published
+            mileage, fuel_type, transmission, body_type, location, image_url, public_phone,
+            is_new, is_published
          )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
         [
           row.id, row.make, row.model, row.trimOrVariant, row.year, row.price, row.currency,
           row.mileage, row.fuelType, row.transmission, row.bodyType, row.location, row.imageUrl,
-          row.isNew, row.isPublished,
+          row.publicPhone, row.isNew, row.isPublished,
         ],
       );
       if (inserted.rowCount !== 1) {
@@ -633,7 +637,8 @@ export const insertFixtureRows = async (
     const counts = await client.query(
       `SELECT count(*) AS total,
               count(*) FILTER (WHERE is_published) AS published,
-              count(*) FILTER (WHERE NOT is_published) AS unpublished
+              count(*) FILTER (WHERE NOT is_published) AS unpublished,
+              count(*) FILTER (WHERE public_phone IS NOT NULL) AS contacts
          FROM vehicle_listings`,
     );
     const row = counts.rows[0];
@@ -646,6 +651,7 @@ export const insertFixtureRows = async (
       unpublishedRows: Number(row.unpublished),
       totalRows: Number(row.total),
       photoRows: Number(photoCount.rows[0].photos),
+      contactRows: Number(row.contacts),
     };
   } finally {
     await client.end().catch(() => undefined);
@@ -658,7 +664,8 @@ export const readCatalogCounts = async (credentials: PostgresCredentials): Promi
     const counts = await client.query(
       `SELECT count(*) AS total,
               count(*) FILTER (WHERE is_published) AS published,
-              count(*) FILTER (WHERE NOT is_published) AS unpublished
+              count(*) FILTER (WHERE NOT is_published) AS unpublished,
+              count(*) FILTER (WHERE public_phone IS NOT NULL) AS contacts
          FROM vehicle_listings`,
     );
     const row = counts.rows[0];
@@ -669,7 +676,32 @@ export const readCatalogCounts = async (credentials: PostgresCredentials): Promi
       unpublishedRows: Number(row.unpublished),
       totalRows: Number(row.total),
       photoRows: Number(photoCount.rows[0].photos),
+      contactRows: Number(row.contacts),
     };
+  } finally {
+    await client.end().catch(() => undefined);
+  }
+};
+
+// Every listing that really stores a contact, published or not. The unpublished rows are what make the
+// publication gate a gate: the stored value is there, and only the public routes refuse to answer it.
+export type StoredContactRow = {
+  id: number;
+  isPublished: boolean;
+  publicPhone: string;
+};
+
+export const readStoredContacts = async (credentials: PostgresCredentials): Promise<StoredContactRow[]> => {
+  const client = await connectPostgres(credentials);
+  try {
+    const rows = await client.query(
+      "SELECT id, is_published, public_phone FROM vehicle_listings WHERE public_phone IS NOT NULL ORDER BY id",
+    );
+    return rows.rows.map(row => ({
+      id: Number(row.id),
+      isPublished: Boolean(row.is_published),
+      publicPhone: String(row.public_phone),
+    }));
   } finally {
     await client.end().catch(() => undefined);
   }

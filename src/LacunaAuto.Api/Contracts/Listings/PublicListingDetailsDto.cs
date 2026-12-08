@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace LacunaAuto.Api.Contracts.Listings;
 
 /// <summary>
@@ -32,6 +34,13 @@ public sealed class PublicListingDetailsDto
     public string? Location { get; init; }
 
     public string? ImageUrl { get; init; }
+
+    /// <summary>
+    /// The listing's own public contact, exactly as the listing stores it, or null when it supplies none.
+    /// Only this details contract carries it, and it is never read from or joined to an account.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PublicPhone { get; init; }
 
     public required bool IsNew { get; init; }
 

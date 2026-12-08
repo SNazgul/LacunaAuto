@@ -85,6 +85,11 @@ namespace LacunaAuto.Data.Persistence.Migrations
                         .HasColumnType("numeric(12,2)")
                         .HasColumnName("price");
 
+                    b.Property<string>("PublicPhone")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("public_phone");
+
                     b.Property<string>("Transmission")
                         .HasMaxLength(16)
                         .HasColumnType("character varying(16)")
