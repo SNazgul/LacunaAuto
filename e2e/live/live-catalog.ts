@@ -22,12 +22,26 @@ export type LiveListingRow = {
   // unfiltered result and matches no body type choice.
   bodyType: string | null;
   location: string | null;
-  // The fixture rows keep image_url null so the browser renders the card placeholder and
-  // makes no extra image request; only the eight Development seed rows carry an image.
+  // The stored singleton reference. Ordered photos live in LIVE_IMAGE_ROWS; this value is what a row
+  // carried before photos were a list of their own, and it is what a listing with no ordered photos
+  // still shows. The fixture rows keep it null so the browser renders the card placeholder and makes
+  // no extra image request; only the Development seed rows and 9016 carry a value here.
   imageUrl: string | null;
   isNew: boolean;
   isPublished: boolean;
 };
+
+// One ordered photo reference. `url` is never image content: it is an absolute HTTP(S) URL or a
+// site-relative path, exactly as the store keeps it.
+export type ApiDetailsImage = {
+  position: number;
+  url: string;
+};
+
+export type LiveListingImageRow = ApiDetailsImage & {
+  listingId: number;
+};
+
 
 export const LIVE_PAGE_SIZE = 8;
 // PublicListingsEndpoints rejects a pageSize above its own maximum (400 ProblemDetails), so a single
@@ -43,7 +57,7 @@ export const DEVELOPMENT_SEED_ROWS: LiveListingRow[] = [
   { id: 2, make: "BMW", model: "X5", trimOrVariant: "xDrive40i", year: 2022, price: "62000.00", currency: "EUR", mileage: 25000, fuelType: "Petrol", transmission: "Automatic", bodyType: "SUV", location: "Lviv, Ukraine", imageUrl: "/images/vehicles/bmw-x5.svg", isNew: false, isPublished: true },
   { id: 3, make: "Toyota", model: "RAV4", trimOrVariant: "Hybrid", year: 2023, price: "1520000.00", currency: "UAH", mileage: 8000, fuelType: "Hybrid", transmission: "Automatic", bodyType: "SUV", location: "Odesa, Ukraine", imageUrl: "/images/vehicles/toyota-rav4.svg", isNew: true, isPublished: true },
   { id: 4, make: "Mercedes-Benz", model: "C-Class", trimOrVariant: "C 200", year: 2021, price: "42000.00", currency: "EUR", mileage: 35000, fuelType: "Petrol", transmission: "Automatic", bodyType: "Sedan", location: "Dnipro, Ukraine", imageUrl: "/images/vehicles/mercedes-c-class.svg", isNew: false, isPublished: true },
-  { id: 5, make: "Volkswagen", model: "Tiguan", trimOrVariant: "R-Line", year: 2022, price: "1390000.00", currency: "UAH", mileage: 18000, fuelType: "Diesel", transmission: "Automatic", bodyType: "SUV", location: "Kharkiv, Ukraine", imageUrl: "/images/vehicles/vw-tiguan.svg", isNew: false, isPublished: true },
+  { id: 5, make: "Volkswagen", model: "Tiguan", trimOrVariant: "R-Line", year: 2022, price: "1390000.00", currency: "UAH", mileage: 18000, fuelType: "Diesel", transmission: "Automatic", bodyType: "SUV", location: "Kharkiv, Ukraine", imageUrl: null, isNew: false, isPublished: true },
   { id: 6, make: "Audi", model: "Q5", trimOrVariant: "Premium Plus", year: 2023, price: "55000.00", currency: "USD", mileage: 5000, fuelType: "Petrol", transmission: "Automatic", bodyType: "SUV", location: "Kyiv, Ukraine", imageUrl: "/images/vehicles/audi-q5.svg", isNew: true, isPublished: true },
   { id: 7, make: "Ford", model: "Mustang", trimOrVariant: "GT", year: 2022, price: "48000.00", currency: "USD", mileage: 15000, fuelType: "Petrol", transmission: "Manual", bodyType: "Coupe", location: "Lviv, Ukraine", imageUrl: "/images/vehicles/ford-mustang.svg", isNew: false, isPublished: true },
   { id: 8, make: "Honda", model: "CR-V", trimOrVariant: "EX-L", year: 2023, price: "36000.00", currency: "USD", mileage: 6000, fuelType: "Petrol", transmission: "Automatic", bodyType: "SUV", location: "Odesa, Ukraine", imageUrl: "/images/vehicles/honda-crv.svg", isNew: true, isPublished: true },
@@ -73,23 +87,100 @@ export const LIVE_FIXTURE_ROWS: LiveListingRow[] = [
   { id: 9013, make: "Skoda", model: "Octavia", trimOrVariant: "Combi", year: 2020, price: "25000.00", currency: "EUR", mileage: 85000, fuelType: "Diesel", transmission: "Manual", bodyType: "Wagon", location: "Odesa, Ukraine", imageUrl: null, isNew: false, isPublished: true },
   { id: 9014, make: "Renault", model: "Kangoo", trimOrVariant: "Life", year: 2018, price: "21000.00", currency: "USD", mileage: 105000, fuelType: "Diesel", transmission: "Manual", bodyType: "Van", location: "Dnipro, Ukraine", imageUrl: null, isNew: false, isPublished: true },
   { id: 9015, make: "Audi", model: "A5", trimOrVariant: "Sportback", year: 2021, price: "33000.00", currency: "USD", mileage: 45000, fuelType: "Petrol", transmission: "Automatic", bodyType: "Coupe", location: "Kharkiv, Ukraine", imageUrl: null, isNew: false, isPublished: true },
-  // No body type at all: present in every unfiltered result, absent from every body choice.
-  { id: 9016, make: "Renault", model: "Megane", trimOrVariant: "GT", year: 2016, price: "19000.00", currency: "USD", mileage: 115000, fuelType: "Petrol", transmission: "Manual", bodyType: null, location: "Kyiv, Ukraine", imageUrl: null, isNew: false, isPublished: true },
+  // No body type at all: present in every unfiltered result, absent from every body choice. It also
+  // carries only the older single reference and no ordered photos - the shape of a row written before
+  // photos were a list of their own, or of a database rolled back below them.
+  { id: 9016, make: "Renault", model: "Megane", trimOrVariant: "GT", year: 2016, price: "19000.00", currency: "USD", mileage: 115000, fuelType: "Petrol", transmission: "Manual", bodyType: null, location: "Kyiv, Ukraine", imageUrl: "/images/vehicles/vw-tiguan.svg", isNew: false, isPublished: true },
   // Unpublished rows. 9017 would match the composed body/currency/price filter and its own make
   // and location would enter the option facets if publication filtering ever leaked; 9018 is the
   // only row holding GBP, so GBP must never appear in the currency facet, and it is the only row
-  // whose body type no published row has, so that choice must narrow to an empty catalog.
+  // whose body type no published row has, so that choice must narrow to an empty catalog. Both also
+  // carry ordered photos, so a leak would publish photos as well as the row.
   { id: 9017, make: "Obscura Auto", model: "Phantom", trimOrVariant: "Touring", year: 2020, price: "30000.00", currency: "USD", mileage: 50000, fuelType: "Petrol", transmission: "Automatic", bodyType: "SUV", location: "Nowhere Vale", imageUrl: null, isNew: false, isPublished: false },
   { id: 9018, make: "Bellmore", model: "Verano", trimOrVariant: "Luxe", year: 2019, price: "26000.00", currency: "GBP", mileage: 40000, fuelType: "Petrol", transmission: "Automatic", bodyType: "Pickup", location: "Phantom Bay", imageUrl: null, isNew: false, isPublished: false },
 ];
 
+// The photos each row carries, in the store's own terms: one row per photo, a 1-based position, and a
+// reference rather than image content.
+//
+// The Development part mirrors DevelopmentListingsSeeder.cs, including which seed listings hold
+// several photos and which holds none. The live-only part is written by the harness through
+// insertFixtureRows. Every URL here names a file the Web host really serves, so a live case can fail
+// on behavior but never on a picture that does not exist.
+export const DEVELOPMENT_SEED_IMAGE_ROWS: LiveListingImageRow[] = [
+  { listingId: 1, position: 1, url: "/images/vehicles/tesla-model-3.svg" },
+  { listingId: 1, position: 2, url: "/images/vehicles/tesla-model-3-2.svg" },
+  { listingId: 1, position: 3, url: "/images/vehicles/tesla-model-3-3.svg" },
+  { listingId: 2, position: 1, url: "/images/vehicles/bmw-x5.svg" },
+  { listingId: 2, position: 2, url: "/images/vehicles/bmw-x5-2.svg" },
+  { listingId: 3, position: 1, url: "/images/vehicles/toyota-rav4.svg" },
+  { listingId: 4, position: 1, url: "/images/vehicles/mercedes-c-class.svg" },
+  { listingId: 6, position: 1, url: "/images/vehicles/audi-q5.svg" },
+  { listingId: 6, position: 2, url: "/images/vehicles/audi-q5-2.svg" },
+  { listingId: 6, position: 3, url: "/images/vehicles/audi-q5-3.svg" },
+  { listingId: 7, position: 1, url: "/images/vehicles/ford-mustang.svg" },
+  { listingId: 8, position: 1, url: "/images/vehicles/honda-crv.svg" },
+];
+
+// The live-only photos, listed in the order the harness writes them. 9003 is deliberately written
+// position 2 before position 1, so what the browser then sees is the store's ordering rather than the
+// order the rows happened to arrive in. Its own stored reference stays null, so its cover can only
+// come from the ordered photos.
+//
+// 9017 and 9018 are unpublished, and their references name no file the Web host serves on purpose:
+// every published listing already owns all thirteen real assets, so a reference copied from that set
+// could not tell a private photo from a legitimate published one. A private-only reference makes the
+// leak check unambiguous - if one of these strings reaches a public response or a rendered card, the
+// photos of an unpublished listing leaked, and nothing else could have produced them.
+export const LIVE_FIXTURE_IMAGE_ROWS: LiveListingImageRow[] = [
+  { listingId: 9003, position: 2, url: "/images/vehicles/audi-q5-2.svg" },
+  { listingId: 9003, position: 1, url: "/images/vehicles/audi-q5.svg" },
+  { listingId: 9017, position: 1, url: "/images/vehicles/private-obscura-phantom-1.svg" },
+  { listingId: 9017, position: 2, url: "/images/vehicles/private-obscura-phantom-2.svg" },
+  { listingId: 9018, position: 1, url: "/images/vehicles/private-bellmore-verano.svg" },
+];
+
 export const LIVE_CATALOG_ROWS: LiveListingRow[] = [...DEVELOPMENT_SEED_ROWS, ...LIVE_FIXTURE_ROWS];
+
+export const allImageRows = (): LiveListingImageRow[] =>
+  [...DEVELOPMENT_SEED_IMAGE_ROWS, ...LIVE_FIXTURE_IMAGE_ROWS];
+
+// The photos of one listing in the order the listing keeps them.
+export const orderedPhotosOf = (listingId: number): LiveListingImageRow[] =>
+  allImageRows()
+    .filter(row => row.listingId === listingId)
+    .sort((left, right) => left.position - right.position);
+
+// The cover every public card must show: the listing's first ordered photo, or - only when it has no
+// ordered photo at all - the older single reference it has always carried.
+export const coverOf = (row: LiveListingRow): string | null => {
+  const photos = orderedPhotosOf(row.id);
+  return photos.length > 0 ? photos[0].url : row.imageUrl;
+};
+
+export const photoCountOf = (listingId: number): number => orderedPhotosOf(listingId).length;
 
 export const publishedRows = (): LiveListingRow[] =>
   LIVE_CATALOG_ROWS.filter(row => row.isPublished);
 
 export const unpublishedRows = (): LiveListingRow[] =>
   LIVE_CATALOG_ROWS.filter(row => !row.isPublished);
+
+// References that belong only to unpublished rows. They may not appear in any public response.
+export const unpublishedPhotoUrls = (): string[] =>
+  unpublishedRows().flatMap(row => orderedPhotosOf(row.id).map(photo => photo.url));
+
+// Published rows that have ordered photos, rows that carry only the older single reference, and rows
+// that have no picture in any shape at all. Every public card and every details gallery has to agree
+// with exactly one of these three groups.
+export const publishedRowsWithOrderedPhotos = (): LiveListingRow[] =>
+  byIdOrder(publishedRows()).filter(row => orderedPhotosOf(row.id).length > 0);
+
+export const publishedRowsWithOnlyASingleton = (): LiveListingRow[] =>
+  byIdOrder(publishedRows()).filter(row => orderedPhotosOf(row.id).length === 0 && row.imageUrl !== null);
+
+export const publishedRowsWithNoPicture = (): LiveListingRow[] =>
+  byIdOrder(publishedRows()).filter(row => orderedPhotosOf(row.id).length === 0 && row.imageUrl === null);
 
 // Every body type the screen offers, in the order Enum.GetValues<BodyType>() renders them.
 export const BODY_TYPE_CHOICES = ["Sedan", "Hatchback", "Wagon", "SUV", "Coupe", "Van", "Pickup"];
@@ -296,5 +387,11 @@ export const liveCatalogSummary = (): Record<string, unknown> => {
     pageSize: LIVE_PAGE_SIZE,
     maxPageSize: LIVE_MAX_PAGE_SIZE,
     totalPages: totalPages(published.length),
+    // The photo state the isolated database must hold, and the split every gallery case reads.
+    orderedPhotoRowCount: allImageRows().length,
+    publishedPhotoListingIds: idsOf(publishedRowsWithOrderedPhotos()),
+    singletonOnlyRowIds: idsOf(publishedRowsWithOnlyASingleton()),
+    noPictureRowIds: idsOf(publishedRowsWithNoPicture()),
+    unpublishedPhotoUrls: unpublishedPhotoUrls(),
   };
 };

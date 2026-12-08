@@ -47,9 +47,11 @@ public static class PublicListingsEndpoints
                     var publishedListingsQuery = CreatePublishedListingsQuery(dbContext, normalizedMake, normalizedModel: null);
                     var orderedListingsQuery = ApplySort(publishedListingsQuery, normalizedSort);
 
-                    var publishedListings = await SelectPublicListingProjection(orderedListingsQuery)
+                    var publishedListings = await SelectPublicListingProjection(dbContext, orderedListingsQuery)
                         .ToListAsync(cancellationToken);
 
+                    // A card needs one reference: the cover the store already resolved beside the rest
+                    // of the card fields.
                     var response = publishedListings
                         .Select(MapPublicListingCard)
                         .ToList();
@@ -132,21 +134,31 @@ public static class PublicListingsEndpoints
             .AllowAnonymous()
             .WithName("GetListing")
             .WithSummary("Gets a published listing by ID.")
-            .WithDescription("Returns the fields used by the current details screen. Unpublished and missing listings return 404.")
+            .WithDescription("Returns the fields used by the current details screen plus the listing's photos in the listing's own order. `imageUrl` is the cover: the first ordered photo, or the listing's stored singleton reference when it has no ordered photos. Unpublished and missing listings return 404, and an unpublished listing's photos are never read.")
             .ProducesProblem(StatusCodes.Status500InternalServerError);
 
         return endpoints;
     }
 
-    private static async Task<Results<Ok<PublicListingCardDto>, NotFound>> GetListingAsync(
+    private static async Task<Results<Ok<PublicListingDetailsDto>, NotFound>> GetListingAsync(
         int id, LacunaAutoDbContext dbContext, CancellationToken cancellationToken)
     {
         var listing = await SelectPublicListingProjection(
+                dbContext,
                 dbContext.Listings.AsNoTracking()
                     .Where(listing => listing.IsPublished && listing.Id == id))
             .SingleOrDefaultAsync(cancellationToken);
 
-        return listing is null ? TypedResults.NotFound() : TypedResults.Ok(MapPublicListingCard(listing));
+        if (listing is null)
+        {
+            return TypedResults.NotFound();
+        }
+
+        // The photos arrive through the same published-only read the listing itself used, so an
+        // unpublished listing has no photo set to leak even if photo rows exist for it.
+        var imagesByListingId = await LoadPublishedListingImagesAsync(dbContext, [id], cancellationToken);
+
+        return TypedResults.Ok(MapPublicListingDetails(listing, imagesByListingId));
     }
 
     private static async Task<IResult> GetListingModelsAsync(
@@ -445,7 +457,11 @@ public static class PublicListingsEndpoints
         }
 
         var offset = (int)(((long)normalizedPage - 1L) * normalizedPageSize);
+        // Every card field, its cover included, comes back in one read of the page's own window: the
+        // store picks each listing's first ordered reference, so a page never loads all the photos of
+        // every card it shows.
         var pageItems = await SelectPublicListingProjection(
+                dbContext,
                 ApplySort(filteredListingsQuery, normalizedSort)
                     .Skip(offset)
                     .Take(normalizedPageSize))
@@ -454,7 +470,9 @@ public static class PublicListingsEndpoints
         return TypedResults.Ok(
             new PublicListingsPageDto
             {
-                Items = pageItems.Select(MapPublicListingCard).ToList(),
+                Items = pageItems
+                    .Select(MapPublicListingCard)
+                    .ToList(),
                 Page = normalizedPage,
                 PageSize = normalizedPageSize,
                 TotalCount = totalCount,
@@ -991,7 +1009,9 @@ public static class PublicListingsEndpoints
         return Convert.ToHexString(hash.AsSpan(0, 8));
     }
 
-    private static IQueryable<PublicListingProjection> SelectPublicListingProjection(IQueryable<VehicleListing> listings)
+    private static IQueryable<PublicListingProjection> SelectPublicListingProjection(
+        LacunaAutoDbContext dbContext,
+        IQueryable<VehicleListing> listings)
     {
         return listings.Select(
             listing =>
@@ -1010,8 +1030,70 @@ public static class PublicListingsEndpoints
                     BodyType = listing.BodyType,
                     Location = listing.Location,
                     ImageUrl = listing.ImageUrl,
+                    // The cover is chosen by the store, in the listing's own deterministic order
+                    // (position first, stored row id last), and only that one reference leaves the
+                    // database. A catalog read never loads every photo of every card just to learn
+                    // which one comes first. This projection only ever runs over published listings,
+                    // so the photos of an unpublished listing are not read here either.
+                    CoverUrl = dbContext.ListingImages
+                        .Where(image => image.ListingId == listing.Id)
+                        .OrderBy(image => image.Position)
+                        .ThenBy(image => image.Id)
+                        .Select(image => image.Url)
+                        .FirstOrDefault(),
                     IsNew = listing.IsNew
                 });
+    }
+
+    // Photos reach a public route only through a published listing: the join runs the published-only
+    // predicate inside the photo read itself, so an unpublished listing's photos are never loaded to
+    // be filtered out later. Each listing's photos come back in that listing's own deterministic order
+    // - position first, row id last - which is also the order the details contract exposes.
+    private static async Task<IReadOnlyDictionary<int, List<PublicListingImageDto>>> LoadPublishedListingImagesAsync(
+        LacunaAutoDbContext dbContext,
+        int[] listingIds,
+        CancellationToken cancellationToken)
+    {
+        if (listingIds.Length == 0)
+        {
+            return new Dictionary<int, List<PublicListingImageDto>>();
+        }
+
+        var imageRows = await (
+            from image in dbContext.ListingImages.AsNoTracking()
+            join listing in dbContext.Listings on image.ListingId equals listing.Id
+            where listingIds.Contains(image.ListingId) && listing.IsPublished
+            orderby image.ListingId, image.Position, image.Id
+            select new { image.ListingId, image.Position, image.Url })
+            .ToListAsync(cancellationToken);
+
+        var imagesByListingId = new Dictionary<int, List<PublicListingImageDto>>(listingIds.Length);
+        foreach (var imageRow in imageRows)
+        {
+            if (!imagesByListingId.TryGetValue(imageRow.ListingId, out var listingImages))
+            {
+                listingImages = [];
+                imagesByListingId[imageRow.ListingId] = listingImages;
+            }
+
+            listingImages.Add(new PublicListingImageDto
+            {
+                Position = imageRow.Position,
+                Url = imageRow.Url
+            });
+        }
+
+        return imagesByListingId;
+    }
+
+    // The cover is the first photo of the listing's own order, already resolved by the store inside the
+    // projection. A listing that has no ordered photos - a row written before the gallery existed, a
+    // database whose stored value the photo column would not accept, or a database rolled back below
+    // this change - falls back to the singleton reference it has always carried, and a listing with
+    // neither shows no image at all.
+    private static string? ResolveCoverUrl(PublicListingProjection listing)
+    {
+        return listing.CoverUrl ?? listing.ImageUrl;
     }
 
     private static PublicListingCardDto MapPublicListingCard(PublicListingProjection listing)
@@ -1030,8 +1112,36 @@ public static class PublicListingsEndpoints
             Transmission = listing.Transmission?.ToString(),
             BodyType = listing.BodyType?.ToString(),
             Location = listing.Location,
-            ImageUrl = listing.ImageUrl,
+            ImageUrl = ResolveCoverUrl(listing),
             IsNew = listing.IsNew
+        };
+    }
+
+    // Details keep every card field identical to the card contract and add only the ordered photos,
+    // so the same listing cannot show one cover on a card and another one on its details screen.
+    private static PublicListingDetailsDto MapPublicListingDetails(
+        PublicListingProjection listing,
+        IReadOnlyDictionary<int, List<PublicListingImageDto>> imagesByListingId)
+    {
+        return new PublicListingDetailsDto
+        {
+            Id = listing.Id,
+            Make = listing.Make,
+            Model = listing.Model,
+            TrimOrVariant = listing.TrimOrVariant,
+            Year = listing.Year,
+            Price = listing.Price,
+            OriginalCurrencyCode = listing.OriginalCurrencyCode,
+            Mileage = listing.Mileage,
+            FuelType = listing.FuelType?.ToString(),
+            Transmission = listing.Transmission?.ToString(),
+            BodyType = listing.BodyType?.ToString(),
+            Location = listing.Location,
+            ImageUrl = ResolveCoverUrl(listing),
+            IsNew = listing.IsNew,
+            Images = imagesByListingId.TryGetValue(listing.Id, out var listingImages)
+                ? listingImages
+                : []
         };
     }
 
@@ -1061,7 +1171,12 @@ public static class PublicListingsEndpoints
 
         public string? Location { get; init; }
 
+        // The listing's own stored singleton reference, kept exactly as the row holds it.
         public string? ImageUrl { get; init; }
+
+        // The first photo of this listing's own order as the store resolved it, or null when the
+        // listing has no ordered photos.
+        public string? CoverUrl { get; init; }
 
         public required bool IsNew { get; init; }
     }

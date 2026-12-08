@@ -115,6 +115,52 @@ namespace LacunaAuto.Data.Persistence.Migrations
                             t.HasCheckConstraint("ck_vehicle_listings_year", "year >= 1886 AND year <= 9999");
                         });
                 });
+
+            modelBuilder.Entity("LacunaAuto.Core.Listings.VehicleListingImage", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("ListingId")
+                        .HasColumnType("integer")
+                        .HasColumnName("listing_id");
+
+                    b.Property<int>("Position")
+                        .HasColumnType("integer")
+                        .HasColumnName("position");
+
+                    b.Property<string>("Url")
+                        .IsRequired()
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)")
+                        .HasColumnName("url");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ListingId", "Position")
+                        .IsUnique()
+                        .HasDatabaseName("ux_listing_images_listing_id_position");
+
+                    b.ToTable("listing_images", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_listing_images_position", "position >= 1");
+
+                            t.HasCheckConstraint("ck_listing_images_url_reference", "url ~* '^(https?://|/)'");
+                        });
+                });
+
+            modelBuilder.Entity("LacunaAuto.Core.Listings.VehicleListingImage", b =>
+                {
+                    b.HasOne("LacunaAuto.Core.Listings.VehicleListing", null)
+                        .WithMany()
+                        .HasForeignKey("ListingId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
 #pragma warning restore 612, 618
         }
     }

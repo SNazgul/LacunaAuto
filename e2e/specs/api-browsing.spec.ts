@@ -39,7 +39,11 @@ for (const path of ["/", "/listings"]) {
     await expect(page.locator(".details-shell .model-heading")).toHaveText("Live vehicle");
     await expect(page.locator(".quick-facts")).toContainText("Hybrid");
     await expect(page.locator(".quick-facts")).toContainText("Manual");
-    await expect(page.locator(".details-image .image-placeholder")).toBeVisible();
+    // The payload carries neither ordered photos nor an older singleton reference, so the details
+    // screen shows its labelled no-photo fallback instead of a broken image.
+    await expect(page.locator(".details-media .listing-gallery .gallery-fallback")).toBeVisible();
+    await expect(page.locator(".details-media .listing-gallery .gallery-fallback"))
+      .toHaveAttribute("aria-label", "No photos for this listing");
   });
 
   test(`${path} distinguishes loading from an empty API result`, async ({ page }) => {

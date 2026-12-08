@@ -13,6 +13,10 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace LacunaAuto.Api.Test;
 
+// Every case in this class builds the API inside the test process. The minimal-hosting entry point can
+// resolve only one host at a time, so all host-backed listing cases share one collection and never
+// build two hosts at the same moment.
+[Collection("ListingsApiHost")]
 public sealed class PublicListingsEndpointTests
 {
     [Fact]
@@ -27,7 +31,26 @@ public sealed class PublicListingsEndpointTests
 
         using var detail = JsonDocument.Parse(await detailResponse.Content.ReadAsStringAsync(cancellationToken));
         using var list = JsonDocument.Parse(await client.GetStringAsync("/api/listings", cancellationToken));
-        Assert.Equal(list.RootElement[0].GetRawText(), detail.RootElement.GetRawText());
+
+        // The details contract is the card contract plus `images`: the same properties in the same
+        // order with the same values, so a card and its details screen can never disagree about the
+        // listing itself. The ordered photo list is the only addition.
+        var card = list.RootElement[0];
+        var cardProperties = card.EnumerateObject().Select(property => property.Name).ToList();
+        var detailProperties = detail.RootElement.EnumerateObject().Select(property => property.Name).ToList();
+        Assert.Equal(new[] { "images" }, detailProperties.Except(cardProperties).ToList());
+        Assert.Equal(cardProperties, detailProperties.Except(new[] { "images" }).ToList());
+        foreach (var propertyName in cardProperties)
+        {
+            Assert.Equal(card.GetProperty(propertyName).GetRawText(), detail.RootElement.GetProperty(propertyName).GetRawText());
+        }
+
+        // A row that carries only the legacy singleton photo keeps it as the cover and reports no
+        // ordered photos - the documented fallback for pre-gallery data.
+        Assert.Equal("/images/vehicles/default.svg", detail.RootElement.GetProperty("imageUrl").GetString());
+        Assert.Equal(JsonValueKind.Array, detail.RootElement.GetProperty("images").ValueKind);
+        Assert.Equal(0, detail.RootElement.GetProperty("images").GetArrayLength());
+
         Assert.Equal("Persisted", detail.RootElement.GetProperty("make").GetString());
         Assert.Equal("Petrol", detail.RootElement.GetProperty("fuelType").GetString());
         Assert.True(detail.RootElement.GetProperty("isNew").GetBoolean());

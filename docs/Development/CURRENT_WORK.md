@@ -17,14 +17,20 @@ Continue milestone 2 browsing with shareable Listings state for published listin
 - [x] Carry the applied Listings browse state in the `/listings` URL and restore the same request, selections, page, and result position from links, refresh, history, and details return; verify it at mobile and desktop widths.
 - [x] Add automated live browser regressions for body type, source-currency price bounds, and composed browse-state return through Web, API, and an isolated PostgreSQL database.
 - [x] Add source-currency price ordering to published Listings pages, with API validation, URL recovery, localized conditional choices, and automated live browser coverage.
+- [x] Store each published listing's photos as ordered external references, expose them on details, use the first one as the card cover, and present them as an accessible localized gallery on Listing Details with fallbacks for a single photo, no photo, and a failed request.
 
 Keep the next change as a small end-to-end slice. Authentication, listing management, photo upload/storage, chat, and Hybrid work remain separate.
 
 ## Next
 
-Task 28 remains queued after task 27 is reviewed and merged; its implementation has not started. Keep prices in each listing's original currency until real conversion is explicitly implemented.
+Continue from the verified published browsing slice. Keep prices in each listing's original currency until real conversion is implemented.
 
 ## Recently Completed
+
+- Task 28 published listing gallery verified locally on 2026-12-08.
+  - Development fixtures cover ordered photos, a single photo, and no photo. The published details API exposes ordered references; catalog cards use the first photo or the legacy singleton. Unpublished listings remain unavailable.
+  - PostgreSQL 17 upgrade and rollback preserved all seven probe values in the old nullable column. Upgrade copied the three compatible references to position 1 and left null, blank, and older relative values in place.
+  - Windows solution restore and build passed, with 532/532 tests. Fixture ownership checks passed 9/9. Chromium through Web, API, and isolated PostgreSQL passed 24/24 and verified cleanup. The browser exercised keyboard selection and focus, cover parity, missing and failed photos, publication visibility, and 390/768/1440 px layouts. A separate Chromium pass confirmed the selected-photo label in EN/UK/RU. See [Listing Details](../Product/Screens/ListingDetailsPage.md).
 
 - Task 27 source-currency price ordering verified locally on 2026-12-07 on `codex/task27-price-sort`.
   - `GET /api/listings/page` accepts `price-asc` and `price-desc` only with a nonblank source `currency`, filters published listings before count/order/page, sorts persisted amounts within that currency, and breaks equal-price ties by ID ascending. A price sort without currency returns 400 ProblemDetails. Web proxy and browser client preserve the paged contract; Home and Details are unchanged.

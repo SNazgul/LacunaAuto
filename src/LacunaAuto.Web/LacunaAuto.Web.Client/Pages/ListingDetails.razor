@@ -1,4 +1,5 @@
 @page "/listings/{Id:int}"
+@using LacunaAuto.UI.Shared.Components
 @using LacunaAuto.UI.Shared.Models
 @using LacunaAuto.UI.Shared.Formatting
 @implements IDisposable
@@ -43,15 +44,14 @@
                 </button>
             </div>
 
-            <div class="details-image">
-                @if (!string.IsNullOrEmpty(_listing.ImageUrl))
-                {
-                    <img src="@_listing.ImageUrl" alt="@_listing.Make @_listing.Model" />
-                }
-                else
-                {
-                    <div class="image-placeholder"></div>
-                }
+            @* The ordered photos live in the gallery component: the listing's own photo order, the
+               cover fallback for a listing that has no ordered photos, and the no-photo state. *@
+            <div class="details-media">
+                @* A string parameter needs an explicit expression. Without the leading '@' the gallery
+                   would receive the literal text of the field name as its fallback reference. *@
+                <VehicleListingGallery Images="_listing.Images"
+                                      FallbackImageUrl="@_listing.ImageUrl"
+                                      ListingLabel="@BuildListingLabel()" />
             </div>
 
             <div class="details-content">
@@ -132,7 +132,7 @@
     [CascadingParameter]
     private UserPreferences? _preferences { get; set; }
 
-    private VehicleListingCardModel? _listing;
+    private VehicleListingDetailsModel? _listing;
 
     private CancellationTokenSource? _requestCancellation;
     private bool _isLoading = true;
@@ -186,6 +186,20 @@
     {
         return _isLoading ? Localizer["Loading"] : _hasError ? Localizer["ErrorLoadingContent"] :
             _listing != null ? $"{_listing.Make} {_listing.Model}" : Localizer["NotFound"];
+    }
+
+    // Vehicle identity the gallery uses to name each photo, so an alternative says which vehicle and
+    // which photo it is instead of repeating a bare file name.
+    private string BuildListingLabel()
+    {
+        if (_listing is null)
+        {
+            return string.Empty;
+        }
+
+        return string.IsNullOrWhiteSpace(_listing.TrimOrVariant)
+            ? $"{_listing.Make} {_listing.Model}"
+            : $"{_listing.Make} {_listing.Model} {_listing.TrimOrVariant}";
     }
 
     private void NavigateBack()

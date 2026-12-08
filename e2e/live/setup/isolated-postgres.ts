@@ -538,6 +538,9 @@ export type FixtureInsertSummary = {
   publishedRows: number;
   unpublishedRows: number;
   totalRows: number;
+  // Every ordered photo row the isolated database now holds, including the ones the API's own
+  // Development seed wrote.
+  photoRows: number;
 };
 
 export type FixtureInsertRow = {
@@ -558,11 +561,20 @@ export type FixtureInsertRow = {
   isPublished: boolean;
 };
 
+export type FixtureInsertImageRow = {
+  listingId: number;
+  position: number;
+  url: string;
+};
+
 // The live-only rows are written straight into the isolated database after the API has applied the
 // migrations and the Development seed, with explicit ids so every expectation stays deterministic.
+// The photos arrive after their listing row, in the order the caller lists them - which the catalog
+// deliberately does not keep sorted, so the store's own ordering is what the run then has to prove.
 export const insertFixtureRows = async (
   credentials: PostgresCredentials,
   rows: FixtureInsertRow[],
+  imageRows: FixtureInsertImageRow[],
 ): Promise<FixtureInsertSummary> => {
   const client = await connectPostgres(credentials);
   try {
@@ -594,6 +606,22 @@ export const insertFixtureRows = async (
       }
     }
 
+    // The photos of the fixture rows. A photo row is written only after its listing row exists, and a
+    // duplicate (listing_id, position) is the one shape the store refuses, so a fixture that asked for
+    // the same position twice fails here instead of teaching the run to expect a silent overwrite.
+    for (const imageRow of imageRows) {
+      const inserted = await client.query(
+        `INSERT INTO listing_images (listing_id, position, url)
+         VALUES ($1, $2, $3)`,
+        [imageRow.listingId, imageRow.position, imageRow.url],
+      );
+      if (inserted.rowCount !== 1) {
+        throw new Error(
+          `Fixture photo ${imageRow.listingId}/${imageRow.position} inserted ${inserted.rowCount} rows, expected 1.`,
+        );
+      }
+    }
+
     // Keep the identity sequence above the highest explicit id, exactly as the Development seeder does.
     await client.query(
       `SELECT setval(
@@ -610,11 +638,14 @@ export const insertFixtureRows = async (
     );
     const row = counts.rows[0];
 
+    const photoCount = await client.query("SELECT count(*) AS photos FROM listing_images");
+
     return {
       insertedRows: rows.length,
       publishedRows: Number(row.published),
       unpublishedRows: Number(row.unpublished),
       totalRows: Number(row.total),
+      photoRows: Number(photoCount.rows[0].photos),
     };
   } finally {
     await client.end().catch(() => undefined);
@@ -631,11 +662,13 @@ export const readCatalogCounts = async (credentials: PostgresCredentials): Promi
          FROM vehicle_listings`,
     );
     const row = counts.rows[0];
+    const photoCount = await client.query("SELECT count(*) AS photos FROM listing_images");
     return {
       insertedRows: 0,
       publishedRows: Number(row.published),
       unpublishedRows: Number(row.unpublished),
       totalRows: Number(row.total),
+      photoRows: Number(photoCount.rows[0].photos),
     };
   } finally {
     await client.end().catch(() => undefined);
