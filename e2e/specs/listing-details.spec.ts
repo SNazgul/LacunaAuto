@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { gotoApp, ensurePreferences, DEFAULT_PREFERENCES, normalizeSpaces, allDisabled } from "../helpers/app";
+import { gotoApp, ensurePreferences, DEFAULT_PREFERENCES, normalizeSpaces } from "../helpers/app";
 
 test.describe("Listing details screen", () => {
   test("valid id renders full details", async ({ page }) => {
@@ -38,12 +38,17 @@ test.describe("Listing details screen", () => {
     expect(normalizeSpaces(await page.locator(".description-section p").innerText())).toContain("Tesla Model 3");
   });
 
-  test("contact buttons stay disabled", async ({ page }) => {
+  test("public phone is actionable after scrolling on mobile", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
     await gotoApp(page, "/listings/1", ".details-shell");
     await ensurePreferences(page, DEFAULT_PREFERENCES, ".details-shell");
 
-    expect(await page.locator(".contact-buttons button").count()).toBe(2);
-    expect(await allDisabled(page, ".contact-buttons button")).toBe(true);
+    const contact = page.getByRole("region", { name: "Phone" });
+    const phone = contact.getByRole("link", { name: "Call +1 202 555 0101" });
+
+    await expect(phone).toHaveAttribute("href", "tel:+12025550101");
+    await phone.evaluate(link => link.scrollIntoView({ block: "center" }));
+    await phone.click({ trial: true });
   });
 
   test("back button returns to listings", async ({ page }) => {
