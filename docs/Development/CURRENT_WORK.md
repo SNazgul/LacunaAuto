@@ -27,6 +27,11 @@ Continue from the verified published browsing slice. Keep prices in each listing
 
 ## Recently Completed
 
+- Task 30 accepted Roadmap milestone 2 on 2026-12-08 at baseline `9dccfba0afd45b5289dce6845a768b218926f082`.
+  - A fresh, isolated PostgreSQL 17 database applied EF Core migrations and the Development seed. The catalog guard confirmed 24 published and two unpublished listings, with 17 ordered photo rows. The direct public API and Web proxy returned the same published IDs. Each unpublished details request returned 404 through both paths.
+  - Chromium exercised Home, Listings, and Listing Details at 390 and 1440 px against the real hosts. Home rendered all 24 published rows and opened the separately inserted Renault Megane fixture (ID 9016). The combined make/model, year, mileage, fuel, and transmission filter selected that row. A reversed year range returned 400 ProblemDetails with a trace ID. The live catalog cases exercised composed filtering, pagination, sorting, source-currency price, and history/details return. Gallery cases checked photo order, cover parity, keyboard selection, unpublished visibility, and fallbacks at 390, 768, and 1440 px.
+  - Windows solution restore and build passed, with 532/532 tests. Fixture ownership checks passed 9/9. Chromium passed 24/24 in the committed live suite and 25/25 when the independent acceptance probe was included. Run `live_20261208183458_qkmrkq` verified that teardown removed its container and volume and closed the dedicated PostgreSQL, Web, and API ports.
+
 - Task 28 published listing gallery verified locally on 2026-12-08.
   - Development fixtures cover ordered photos, a single photo, and no photo. The published details API exposes ordered references; catalog cards use the first photo or the legacy singleton. Unpublished listings remain unavailable.
   - PostgreSQL 17 upgrade and rollback preserved all seven probe values in the old nullable column. Upgrade copied the three compatible references to position 1 and left null, blank, and older relative values in place.
