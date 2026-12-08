@@ -28,7 +28,7 @@ Automated tests should be added alongside the behavior they protect. The final s
 ## Main Milestones
 
 - [x] 1. Complete the browsing UI foundation.
-- [ ] 2. Deliver the listings browsing vertical slice.
+- [x] 2. Deliver the listings browsing vertical slice.
 - [ ] 3. Deliver the authentication and basic account vertical slice.
 - [ ] 4. Finalize the Backblaze B2 photo-storage design and operational limits.
 - [ ] 5. Deliver the listing-management vertical slice with photos.
@@ -73,6 +73,8 @@ Keep listing prices in their original currency until real conversion is explicit
 Include input validation, consistent errors, and logging according to repository rules. Add focused tests for the introduced domain, persistence, and API behavior.
 
 **Done when:** a fresh development database can be created reproducibly, published listings can be queried through the API, and the existing Home / Listings / Listing Details flow works against real persisted data without relying on seed-only client data.
+
+Verified on 2026-12-08. A fresh PostgreSQL 17 run applied the migrations and development seed. The public API and Web proxy returned the same 24 published fixtures and hid the two unpublished records. Home, Listings, and Listing Details worked through Web → API → PostgreSQL at 390 and 1440 px. See the [Milestone 2 acceptance record](../Development/CURRENT_WORK.md#recently-completed) for the checks.
 
 ## 3. Deliver the Authentication and Basic Account Vertical Slice
 
