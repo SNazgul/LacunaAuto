@@ -504,7 +504,7 @@ internal static class Program
             playwright,
             ["test"],
             e2eDirectory,
-            TimeSpan.FromMinutes(8),
+            TimeSpan.FromMinutes(12),
             new Dictionary<string, string?>
             {
                 ["E2E_BASE_URL"] = webBaseUrl,

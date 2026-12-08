@@ -39,7 +39,11 @@ for (const path of ["/", "/listings"]) {
     await expect(page.locator(".details-shell .model-heading")).toHaveText("Live vehicle");
     await expect(page.locator(".quick-facts")).toContainText("Hybrid");
     await expect(page.locator(".quick-facts")).toContainText("Manual");
-    await expect(page.locator(".details-image .image-placeholder")).toBeVisible();
+    // The payload carries neither ordered photos nor an older singleton reference, so the details
+    // screen shows its labelled no-photo fallback instead of a broken image.
+    await expect(page.locator(".details-media .listing-gallery .gallery-fallback")).toBeVisible();
+    await expect(page.locator(".details-media .listing-gallery .gallery-fallback"))
+      .toHaveAttribute("aria-label", "No photos for this listing");
   });
 
   test(`${path} distinguishes loading from an empty API result`, async ({ page }) => {
@@ -696,7 +700,13 @@ test("Web forwards the live API contract and keeps missing details as JSON 404",
 
   const detail = await request.get(absoluteUrl(`/api/listings/${cards[0].id}`));
   expect(detail.status()).toBe(200);
-  expect(await detail.json()).toEqual(cards[0]);
+  const { images, ...detailCard } = await detail.json();
+  expect(detailCard).toEqual(cards[0]);
+  expect(images).toEqual([
+    { position: 1, url: cards[0].imageUrl },
+    { position: 2, url: "/images/vehicles/tesla-model-3-2.svg" },
+    { position: 3, url: "/images/vehicles/tesla-model-3-3.svg" },
+  ]);
   const missing = await request.get(absoluteUrl("/api/listings/2147483647"));
   expect(missing.status()).toBe(404);
   expect(missing.headers()["content-type"]).toContain("application/problem+json");

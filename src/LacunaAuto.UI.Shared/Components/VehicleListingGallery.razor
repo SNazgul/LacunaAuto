@@ -1,0 +1,224 @@
+@using LacunaAuto.UI.Shared.Models
+@using Microsoft.Extensions.Localization
+@inject IStringLocalizer<Resources.SharedResources> Localizer
+
+<section class="listing-gallery" role="group" aria-roledescription="@Localizer["GalleryRole"]" aria-label="@Localizer["ListingPhotos"]">
+    @if (_photos.Count == 0)
+    {
+        @* The empty state is still a labelled image slot, so the screen reader and the eye get the
+           same sentence and the surrounding details screen keeps its shape. *@
+        <div class="gallery-stage gallery-stage--empty">
+            <div class="gallery-fallback" role="img" aria-label="@Localizer["NoListingPhotos"]">
+                <span class="gallery-fallback-label" aria-hidden="true">@Localizer["NoListingPhotos"]</span>
+            </div>
+        </div>
+    }
+    else
+    {
+        var activePhoto = _photos[_activeIndex];
+
+        <div class="gallery-stage">
+            @if (_failedUrls.Contains(activePhoto.Url))
+            {
+                @* A photo whose request failed becomes a labelled fallback instead of a broken icon,
+                   and the controls below stay exactly where they were. *@
+                <div class="gallery-fallback" role="img" aria-label="@UnavailablePhotoAlt(_activeIndex)">
+                    <span class="gallery-fallback-label" aria-hidden="true">@Localizer["PhotoUnavailable"]</span>
+                </div>
+            }
+            else
+            {
+                @* The reference this slot asked for is captured here, so the failure handler knows which
+                   request failed even when the answer arrives after the visitor moved on. *@
+                <img class="gallery-photo" src="@activePhoto.Url" alt="@PhotoAlt(_activeIndex)"
+                     decoding="async" @onerror="() => OnImageFailed(activePhoto.Url)" />
+            }
+
+            <p class="gallery-position" aria-live="polite">@PositionText(_activeIndex)</p>
+
+            @* One photo is not a gallery to navigate: the controls would only ever be two disabled
+               dead ends on the photo. *@
+            @if (_photos.Count > 1)
+            {
+                <div class="gallery-controls">
+                    <button type="button" class="gallery-control gallery-control--previous"
+                            aria-label="@Localizer["PreviousPhoto"]"
+                            disabled="@(_activeIndex == 0)"
+                            @onclick="() => MovePhotoBy(-1, moveFocus: false)">
+                        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                            <path d="M15 5 8 12l7 7" />
+                        </svg>
+                    </button>
+                    <button type="button" class="gallery-control gallery-control--next"
+                            aria-label="@Localizer["NextPhoto"]"
+                            disabled="@(_activeIndex == _photos.Count - 1)"
+                            @onclick="() => MovePhotoBy(1, moveFocus: false)">
+                        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                            <path d="m9 5 7 7-7 7" />
+                        </svg>
+                    </button>
+                </div>
+            }
+        </div>
+
+        @if (_photos.Count > 1)
+        {
+            <div class="gallery-thumbs" role="toolbar" aria-label="@Localizer["PhotoThumbnails"]" aria-orientation="horizontal">
+                @for (var index = 0; index < _photos.Count; index++)
+                {
+                    var photoIndex = index;
+                    var isSelected = photoIndex == _activeIndex;
+                    var requestedUrl = _photos[photoIndex].Url;
+                    <button type="button"
+                            class="gallery-thumb @(isSelected ? "is-selected" : "")"
+                            aria-label="@ThumbnailLabel(photoIndex)"
+                            aria-current="@(isSelected ? "true" : "false")"
+                            tabindex="@(isSelected ? 0 : -1)"
+                            @onclick="() => SelectPhoto(photoIndex)"
+                            @onkeydown="args => OnThumbnailKeyDownAsync(args, photoIndex)"
+                            @ref="_thumbnailRefs[photoIndex]">
+                        @if (_failedUrls.Contains(requestedUrl))
+                        {
+                            <span class="gallery-thumb-fallback" aria-hidden="true"></span>
+                        }
+                        else
+                        {
+                            <img src="@requestedUrl" alt="" loading="lazy" decoding="async"
+                                 @onerror="() => OnImageFailed(requestedUrl)" />
+                        }
+                    </button>
+                }
+            </div>
+        }
+    }
+</section>
+
+@code {
+    [Parameter, EditorRequired]
+    public IReadOnlyList<ListingImageModel> Images { get; set; } = [];
+
+    // The legacy singleton reference: used only when the listing has no ordered photos at all, so an
+    // old row - or a database rolled back below the ordered-photo change - still shows its photo.
+    [Parameter]
+    public string? FallbackImageUrl { get; set; }
+
+    // Vehicle identity used to build meaningful image alternatives.
+    [Parameter, EditorRequired]
+    public string ListingLabel { get; set; } = string.Empty;
+
+    private IReadOnlyList<ListingImageModel> _photos = [];
+    private ElementReference[] _thumbnailRefs = [];
+
+    // A failed request is recorded as the reference that failed, never as a position: a late answer for
+    // a photo the visitor already left can then not mark the photo that is on the stage now, and the
+    // same reference stays marked wherever that listing shows it.
+    private HashSet<string> _failedUrls = new(StringComparer.Ordinal);
+    private int _activeIndex;
+    private int? _pendingFocusIndex;
+
+    protected override void OnParametersSet()
+    {
+        _photos = Images.Count > 0
+            ? Images
+            : (string.IsNullOrWhiteSpace(FallbackImageUrl)
+                ? []
+                : [new ListingImageModel { Position = 1, Url = FallbackImageUrl }]);
+
+        // Reordering photos must never leave the selection pointing past the end of the list.
+        _activeIndex = Math.Clamp(_activeIndex, 0, Math.Max(_photos.Count - 1, 0));
+        _thumbnailRefs = new ElementReference[_photos.Count];
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_pendingFocusIndex is not { } pendingIndex)
+        {
+            return;
+        }
+
+        _pendingFocusIndex = null;
+        if (pendingIndex < _thumbnailRefs.Length)
+        {
+            // Scrolling is left to the browser on purpose: the thumbnail strip is its own scrollable
+            // region, so focusing the photo the keyboard just selected is what keeps it visible inside
+            // the strip instead of leaving it scrolled out of sight.
+            await _thumbnailRefs[pendingIndex].FocusAsync();
+        }
+    }
+
+    private void SelectPhoto(int index)
+    {
+        if (index < 0 || index >= _photos.Count)
+        {
+            return;
+        }
+
+        _activeIndex = index;
+    }
+
+    private void MovePhotoBy(int step, bool moveFocus)
+    {
+        var target = Math.Clamp(_activeIndex + step, 0, Math.Max(_photos.Count - 1, 0));
+        if (target == _activeIndex)
+        {
+            return;
+        }
+
+        _activeIndex = target;
+        if (moveFocus)
+        {
+            // The roving tabindex means the newly selected thumbnail is the only one Tab can reach,
+            // so keyboard focus has to follow the selection the visitor just made.
+            _pendingFocusIndex = target;
+        }
+    }
+
+    private Task OnThumbnailKeyDownAsync(KeyboardEventArgs args, int focusedIndex)
+    {
+        // Only an unmodified key belongs to the strip. Ctrl+Home or Alt+ArrowLeft is the browser's or the
+        // visitor's own command, and an ordinary character selects nothing.
+        if (args.CtrlKey || args.MetaKey || args.AltKey)
+        {
+            return Task.CompletedTask;
+        }
+
+        // Relative moves start from the thumbnail the keyboard is actually on, so the strip behaves like
+        // the single tab stop its roving tabindex says it is.
+        var target = args.Key switch
+        {
+            "ArrowLeft" => focusedIndex - 1,
+            "ArrowRight" => focusedIndex + 1,
+            "Home" => 0,
+            "End" => _photos.Count - 1,
+            _ => -1
+        };
+
+        if (target < 0 || target >= _photos.Count || target == focusedIndex)
+        {
+            return Task.CompletedTask;
+        }
+
+        SelectPhoto(target);
+        _pendingFocusIndex = target;
+        return Task.CompletedTask;
+    }
+
+    private void OnImageFailed(string requestedUrl)
+    {
+        // An image the browser could not fetch is recorded as the reference that failed, so every other
+        // photo - and the navigation itself - keeps working, and a reference that keeps failing stays
+        // recognised as failed wherever this listing shows it.
+        if (!string.IsNullOrEmpty(requestedUrl))
+        {
+            _failedUrls.Add(requestedUrl);
+        }
+    }
+
+    private string PositionText(int index) => Localizer["PhotoPosition", index + 1, _photos.Count];
+
+    private string PhotoAlt(int index) => Localizer["PhotoAltText", ListingLabel, index + 1, _photos.Count];
+
+    private string UnavailablePhotoAlt(int index) => Localizer["PhotoUnavailableAlt", ListingLabel, index + 1, _photos.Count];
+
+    private string ThumbnailLabel(int index) => Localizer["PhotoThumbnailLabel", index + 1, _photos.Count];
+}

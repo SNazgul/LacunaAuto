@@ -534,6 +534,61 @@ public sealed class ListingsProxyEndpointTests
             fixture.Upstream.RequestTargets);
     }
 
+    // The details route is the gallery's data source, so the proxy must hand the browser exactly the
+    // order the API produced rather than re-sorting or trimming it. The upstream answer below is
+    // deliberately not in position order on the way in: what reaches the client has to be what the
+    // API sent.
+    [Fact]
+    public async Task DetailsRoute_ShouldPassTheOrderedImagesThroughInTheOrderTheApiSentThem()
+    {
+        await using var fixture = await StartProxyAsync(request =>
+        {
+            Assert.Equal("/api/listings/123", request);
+            return JsonResponse("""
+                {"id":123,"make":"Tesla","model":"Model 3","imageUrl":"https://cdn.example/cover.jpg",
+                 "images":[{"position":2,"url":"https://cdn.example/second.jpg"},
+                           {"position":3,"url":"https://cdn.example/third.jpg"},
+                           {"position":1,"url":"https://cdn.example/cover.jpg"}]}
+                """);
+        });
+
+        using var response = await fixture.Client.GetAsync("/api/listings/123", TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(["/api/listings/123"], fixture.Upstream.RequestTargets);
+        using var payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+        Assert.Equal("https://cdn.example/cover.jpg", payload.RootElement.GetProperty("imageUrl").GetString());
+        var images = payload.RootElement.GetProperty("images").EnumerateArray().ToList();
+        Assert.Equal(3, images.Count);
+        Assert.Equal([2, 3, 1], images.Select(image => image.GetProperty("position").GetInt32()));
+        Assert.Equal(
+            ["https://cdn.example/second.jpg", "https://cdn.example/third.jpg", "https://cdn.example/cover.jpg"],
+            images.Select(image => image.GetProperty("url").GetString()));
+    }
+
+    // A listing the API does not publish answers 404 with a body. Without a body the Web host would
+    // re-execute its HTML not-found page and the client would read HTML where it expects a status.
+    [Fact]
+    public async Task DetailsRoute_ShouldReturnAJsonNotFoundRatherThanTheHtmlNotFoundPage()
+    {
+        await using var fixture = await StartProxyAsync(request =>
+        {
+            Assert.Equal("/api/listings/9017", request);
+            return new HttpResponseMessage(HttpStatusCode.NotFound)
+            {
+                Content = new StringContent("""{"title":"Not found."}""", Encoding.UTF8, "application/problem+json")
+            };
+        });
+
+        using var response = await fixture.Client.GetAsync("/api/listings/9017", TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        using var payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+        Assert.Equal(404, payload.RootElement.GetProperty("status").GetInt32());
+        Assert.Equal("Listing not found", payload.RootElement.GetProperty("title").GetString());
+    }
+
     private static HttpResponseMessage JsonResponse(string json)
     {
         return new HttpResponseMessage(HttpStatusCode.OK)

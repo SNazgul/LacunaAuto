@@ -266,7 +266,9 @@ public sealed class ListingsClient(HttpClient httpClient)
         return distinctCurrencies;
     }
 
-    public async Task<VehicleListingCardModel?> GetListingAsync(int id, CancellationToken cancellationToken)
+    // The details route is the only route that carries the ordered photos; the card routes stay exactly
+    // as they were and keep receiving the cover as their single imageUrl.
+    public async Task<VehicleListingDetailsModel?> GetListingAsync(int id, CancellationToken cancellationToken)
     {
         using var response = await _httpClient.GetAsync($"api/listings/{id}", cancellationToken);
         if (response.StatusCode == HttpStatusCode.NotFound)
@@ -275,7 +277,7 @@ public sealed class ListingsClient(HttpClient httpClient)
         }
 
         response.EnsureSuccessStatusCode();
-        return await response.Content.ReadFromJsonAsync<VehicleListingCardModel>(_jsonOptions, cancellationToken)
+        return await response.Content.ReadFromJsonAsync<VehicleListingDetailsModel>(_jsonOptions, cancellationToken)
             ?? throw new JsonException("The listing response was empty.");
     }
 

@@ -31,13 +31,22 @@ import {
 } from "../live-runtime";
 import { describeOwnership, unownedResources, type ResourceOwnership } from "./resource-ownership";
 import {
+  allImageRows,
+  coverOf,
   LIVE_CATALOG_ROWS,
+  LIVE_FIXTURE_IMAGE_ROWS,
   LIVE_MAX_PAGE_SIZE,
   liveCatalogSummary,
+  orderedPhotosOf,
   publishedRows,
+  publishedRowsWithNoPicture,
+  publishedRowsWithOnlyASingleton,
+  publishedRowsWithOrderedPhotos,
+  unpublishedPhotoUrls,
   unpublishedRows,
   LIVE_PAGE_SIZE,
   LIVE_FIXTURE_ROWS,
+  type ApiDetailsImage,
 } from "../live-catalog";
 import {
   httpGetJson,
@@ -247,10 +256,18 @@ const verifyCatalogThroughTheWebProxy = async (): Promise<void> => {
     if (Number(card.price) !== Number(row.price)) mismatches.push(`price ${card.price} != ${row.price}`);
     if (card.originalCurrencyCode.trim() !== row.currency) mismatches.push(`currency ${card.originalCurrencyCode} != ${row.currency}`);
     if ((card.bodyType ?? null) !== row.bodyType) mismatches.push(`bodyType ${card.bodyType} != ${row.bodyType}`);
+    // The card's picture is the listing's cover: its first ordered photo, or - only when it has no
+    // ordered photo at all - the older single reference it already had.
+    if ((card.imageUrl ?? null) !== coverOf(row)) {
+      mismatches.push(`cover ${card.imageUrl} != ${coverOf(row)}`);
+    }
     if (mismatches.length > 0) {
       throw new Error(`Fixture row ${row.id} does not match what the API reports: ${mismatches.join(", ")}.`);
     }
   }
+
+  verifyNoPrivatePhotosOnTheCards(body.items);
+  await verifyOrderedPhotosOnTheDetailsRoute();
 
   const facetChecks: Array<{ name: string; url: string; expected: string[] }> = [
     { name: "makes", url: new URL("api/listings/makes", liveWebOrigin()).toString(), expected: publishedMakes() },
@@ -267,6 +284,92 @@ const verifyCatalogThroughTheWebProxy = async (): Promise<void> => {
     if (JSON.stringify(response.body) !== JSON.stringify(facet.expected)) {
       throw new Error(
         `The ${facet.name} facet does not match the published fixture.\n  expected: ${facet.expected.join(", ")}\n  actual:   ${response.body.join(", ")}`,
+      );
+    }
+  }
+};
+
+// A photo reference that belongs to an unpublished listing may not appear on a public card, not even
+// as the picture of a published one.
+const verifyNoPrivatePhotosOnTheCards = (cards: ApiCard[]): void => {
+  const privatePhotos = unpublishedPhotoUrls();
+  const leaked = cards.filter(card => privatePhotos.includes(card.imageUrl ?? ""));
+  if (leaked.length > 0) {
+    throw new Error(
+      "Photos of unpublished listings reached a public card: " +
+      leaked.map(card => `card ${card.id} shows ${card.imageUrl}`).join(", "),
+    );
+  }
+};
+
+// The details contract through the Web proxy. A published listing reports its own photos in its own
+// order with the cover first; a published row that only carries the older single reference reports no
+// ordered photos but keeps that reference; a published row with no picture in any shape reports
+// neither; and an unpublished listing that does have photos is not found at all.
+const verifyOrderedPhotosOnTheDetailsRoute = async (): Promise<void> => {
+  const readDetails = async (id: number): Promise<{ status: number; body: { imageUrl: string | null; images: ApiDetailsImage[] } | null }> =>
+    await httpGetJson<{ imageUrl: string | null; images: ApiDetailsImage[] }>(
+      new URL(`api/listings/${id}`, liveWebOrigin()).toString(),
+    );
+
+  for (const row of publishedRowsWithOrderedPhotos()) {
+    const expected = orderedPhotosOf(row.id).map(photo => ({ position: photo.position, url: photo.url }));
+    const response = await readDetails(row.id);
+    if (response.status !== 200 || response.body === null) {
+      throw new Error(`The details route answered ${response.status} for published listing ${row.id}.`);
+    }
+
+    const actual = response.body.images ?? [];
+    if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+      throw new Error(
+        `Listing ${row.id} reports its photos in the wrong order.\n` +
+        `  expected: ${JSON.stringify(expected)}\n` +
+        `  actual:   ${JSON.stringify(actual)}`,
+      );
+    }
+
+    if (response.body.imageUrl !== expected[0].url) {
+      throw new Error(
+        `Listing ${row.id} reports cover ${response.body.imageUrl} while its first ordered photo is ${expected[0].url}.`,
+      );
+    }
+  }
+
+  for (const row of publishedRowsWithOnlyASingleton()) {
+    const response = await readDetails(row.id);
+    if (response.status !== 200 || response.body === null) {
+      throw new Error(`The details route answered ${response.status} for published listing ${row.id}.`);
+    }
+
+    if ((response.body.images ?? []).length > 0 || response.body.imageUrl !== row.imageUrl) {
+      throw new Error(
+        `Listing ${row.id} carries only the older single reference ${row.imageUrl}, but the API reported ` +
+        `images ${JSON.stringify(response.body.images)} and cover ${response.body.imageUrl}.`,
+      );
+    }
+  }
+
+  for (const row of publishedRowsWithNoPicture()) {
+    const response = await readDetails(row.id);
+    if (response.status !== 200 || response.body === null) {
+      throw new Error(`The details route answered ${response.status} for published listing ${row.id}.`);
+    }
+
+    if ((response.body.images ?? []).length > 0 || response.body.imageUrl !== null) {
+      throw new Error(
+        `Listing ${row.id} has no picture at all, but the API reported images ` +
+        `${JSON.stringify(response.body.images)} and cover ${response.body.imageUrl}.`,
+      );
+    }
+  }
+
+  for (const row of unpublishedRows()) {
+    const photoCount = orderedPhotosOf(row.id).length;
+    const response = await readDetails(row.id);
+    if (response.status !== 404) {
+      throw new Error(
+        `The details route answered ${response.status} for unpublished listing ${row.id}, ` +
+        `which holds ${photoCount} photo reference(s).`,
       );
     }
   }
@@ -359,9 +462,9 @@ const main = async (): Promise<void> => {
     await waitForHttpOk(new URL("api/listings", liveApiOrigin()).toString(), "The API", 180_000);
     log(`API is live at ${liveApiOrigin()} and applied the migrations plus the Development seed`);
 
-    const inserted = await insertFixtureRows(credentialsFor(target), LIVE_FIXTURE_ROWS);
+    const inserted = await insertFixtureRows(credentialsFor(target), LIVE_FIXTURE_ROWS, LIVE_FIXTURE_IMAGE_ROWS);
     log(
-      `fixture rows written: ${inserted.insertedRows} rows ` +
+      `fixture rows written: ${inserted.insertedRows} rows, ${LIVE_FIXTURE_IMAGE_ROWS.length} photo rows ` +
       `(database now ${inserted.publishedRows} published / ${inserted.unpublishedRows} unpublished)`,
     );
     const counts = await readCatalogCounts(credentialsFor(target));
@@ -369,6 +472,17 @@ const main = async (): Promise<void> => {
       throw new Error(
         `The isolated database holds ${counts.publishedRows} published and ${counts.unpublishedRows} unpublished rows, ` +
         `expected ${publishedRows().length} and ${unpublishedRows().length}.`,
+      );
+    }
+
+    // The seed wrote its own photos and this harness wrote the fixture photos. The total is the number
+    // the catalog mirror says the whole catalog must have, so a missing migration or a seed that stopped
+    // writing photos fails here rather than showing up as a gallery with too few pictures.
+    const expectedPhotoRows = allImageRows().length;
+    if (counts.photoRows !== expectedPhotoRows) {
+      throw new Error(
+        `The isolated database holds ${counts.photoRows} ordered photo rows, expected ${expectedPhotoRows}. ` +
+        "The API applies the migrations and the Development seed before the fixture photos are written.",
       );
     }
 

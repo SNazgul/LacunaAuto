@@ -392,4 +392,38 @@
   <data name="NotFound" xml:space="preserve">
     <value>Не найдено</value>
   </data>
+  <!-- Галерея фото на странице деталей объявления -->
+  <data name="ListingPhotos" xml:space="preserve">
+    <value>Фото объявления</value>
+  </data>
+  <data name="GalleryRole" xml:space="preserve">
+    <value>фотогалерея</value>
+  </data>
+  <data name="PhotoThumbnails" xml:space="preserve">
+    <value>Миниатюры фото объявления</value>
+  </data>
+  <data name="PreviousPhoto" xml:space="preserve">
+    <value>Предыдущее фото</value>
+  </data>
+  <data name="NextPhoto" xml:space="preserve">
+    <value>Следующее фото</value>
+  </data>
+  <data name="PhotoPosition" xml:space="preserve">
+    <value>Фото {0} из {1}</value>
+  </data>
+  <data name="PhotoThumbnailLabel" xml:space="preserve">
+    <value>Показать фото {0} из {1}</value>
+  </data>
+  <data name="PhotoAltText" xml:space="preserve">
+    <value>{0}, фото {1} из {2}</value>
+  </data>
+  <data name="PhotoUnavailable" xml:space="preserve">
+    <value>Фото недоступно</value>
+  </data>
+  <data name="PhotoUnavailableAlt" xml:space="preserve">
+    <value>{0}, фото {1} из {2} (недоступно)</value>
+  </data>
+  <data name="NoListingPhotos" xml:space="preserve">
+    <value>Для этого объявления нет фото</value>
+  </data>
 </root>

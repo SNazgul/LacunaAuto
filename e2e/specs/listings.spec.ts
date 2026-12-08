@@ -774,18 +774,23 @@ test.describe("Listings screen", () => {
     await expect(page).toHaveURL(/^\S+\/$/);
   });
 
-  test("all 8 seed images load and decode", async ({ page }) => {
+  test("seven seed covers load and decode, and the seed listing with no photo shows its placeholder", async ({ page }) => {
     await gotoApp(page, "/listings", ".listings-page");
     await ensurePreferences(page, DEFAULT_PREFERENCES, ".listings-page");
 
     const images = await page.locator(".listings-content img").all();
-    expect(images.length).toBe(8);
+    // Development seed listing 5 (Volkswagen Tiguan) carries no photo at all, so its card is the
+    // published no-image state. The other seven cards show their own ordered cover.
+    expect(images.length).toBe(7);
     for (const image of images) {
       const src = await image.getAttribute("src");
       expect(src).toContain("/images/vehicles/");
     }
 
-    await expect.poll(pollLoadedImages(page, ".listings-content img"), "decoded .listings-content images").toBe(8);
+    await expect.poll(pollLoadedImages(page, ".listings-content img"), "decoded .listings-content images").toBe(7);
+
+    await expect(page.locator("#listing-card-5 img")).toHaveCount(0);
+    await expect(page.locator("#listing-card-5 .image-placeholder")).toBeVisible();
   });
 
   test("make selector filters, keeps options, and clears with all makes", async ({ page }) => {

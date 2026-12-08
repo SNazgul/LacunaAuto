@@ -49,32 +49,10 @@
     display: block;
 }
 
-.details-image {
+/* The gallery component owns the photo surface, its controls, and its fallback, so the page keeps
+   only the media column it sits in. Scoped styles do not reach another component's elements. */
+.details-media {
     width: 100%;
-    aspect-ratio: 5 / 3;
-    background-color: var(--color-background-soft);
-    position: relative;
-}
-
-.details-image img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    display: block;
-}
-
-.details-image::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    background: linear-gradient(to bottom, rgba(0, 0, 0, 0.16) 0%, rgba(0, 0, 0, 0) 28%);
-    pointer-events: none;
-}
-
-.image-placeholder {
-    width: 100%;
-    height: 100%;
-    background: linear-gradient(135deg, var(--color-background-soft) 0%, var(--color-border) 100%);
 }
 
 .details-content {
@@ -326,11 +304,6 @@
         box-sizing: border-box;
     }
 
-    .details-image {
-        border-radius: var(--radius-lg) var(--radius-lg) 0 0;
-        overflow: hidden;
-    }
-
     .details-content {
         padding: var(--spacing-xl);
         padding-bottom: calc(var(--spacing-2xl) + 88px + env(safe-area-inset-bottom, 0px));
@@ -353,12 +326,8 @@
         left: calc(var(--spacing-lg) + var(--spacing-base));
     }
 
-    .details-image {
+    .details-media {
         align-self: start;
-        aspect-ratio: 4 / 3;
-        height: auto;
-        min-height: 0;
-        border-radius: var(--radius-xl);
     }
 
     .details-content {

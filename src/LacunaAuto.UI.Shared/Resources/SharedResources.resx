@@ -392,4 +392,38 @@
   <data name="NotFound" xml:space="preserve">
     <value>Not found</value>
   </data>
+  <!-- Listing details photo gallery -->
+  <data name="ListingPhotos" xml:space="preserve">
+    <value>Listing photos</value>
+  </data>
+  <data name="GalleryRole" xml:space="preserve">
+    <value>photo gallery</value>
+  </data>
+  <data name="PhotoThumbnails" xml:space="preserve">
+    <value>Listing photo thumbnails</value>
+  </data>
+  <data name="PreviousPhoto" xml:space="preserve">
+    <value>Previous photo</value>
+  </data>
+  <data name="NextPhoto" xml:space="preserve">
+    <value>Next photo</value>
+  </data>
+  <data name="PhotoPosition" xml:space="preserve">
+    <value>Photo {0} of {1}</value>
+  </data>
+  <data name="PhotoThumbnailLabel" xml:space="preserve">
+    <value>Show photo {0} of {1}</value>
+  </data>
+  <data name="PhotoAltText" xml:space="preserve">
+    <value>{0}, photo {1} of {2}</value>
+  </data>
+  <data name="PhotoUnavailable" xml:space="preserve">
+    <value>Photo unavailable</value>
+  </data>
+  <data name="PhotoUnavailableAlt" xml:space="preserve">
+    <value>{0}, photo {1} of {2} (unavailable)</value>
+  </data>
+  <data name="NoListingPhotos" xml:space="preserve">
+    <value>No photos for this listing</value>
+  </data>
 </root>

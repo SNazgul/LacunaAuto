@@ -1,0 +1,208 @@
+/* The gallery owns its own stage so the same component keeps its shape on mobile and in the desktop
+   details grid, and the details page never has to reach into another component's elements. */
+.listing-gallery {
+    width: 100%;
+    box-sizing: border-box;
+    /* The mobile details card overlaps the photo area by 20px. That overlap has to land on padding,
+       never on the thumbnails, or the last thumbnail would be cut off. */
+    padding-bottom: var(--spacing-lg);
+}
+
+.gallery-stage {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 5 / 3;
+    background-color: var(--color-background-soft);
+    overflow: hidden;
+}
+
+.gallery-photo {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+.gallery-stage::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(to bottom, rgba(0, 0, 0, 0.16) 0%, rgba(0, 0, 0, 0) 28%);
+    pointer-events: none;
+}
+
+/* A missing photo keeps the same surface and the same height, so nothing jumps when it fails. */
+.gallery-fallback {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: linear-gradient(135deg, var(--color-background-soft) 0%, var(--color-border) 100%);
+}
+
+.gallery-fallback-label {
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--color-text-secondary);
+    padding: var(--spacing-base);
+    text-align: center;
+    max-width: 100%;
+}
+
+.gallery-position {
+    position: absolute;
+    top: var(--spacing-base);
+    right: var(--spacing-base);
+    margin: 0;
+    padding: 6px 10px;
+    border-radius: var(--radius-pill);
+    background-color: rgba(255, 255, 255, 0.92);
+    color: var(--color-text-primary);
+    font-size: 13px;
+    font-weight: 600;
+    max-width: calc(100% - (var(--spacing-base) * 2));
+}
+
+.gallery-controls {
+    position: absolute;
+    left: var(--spacing-base);
+    right: var(--spacing-base);
+    top: 50%;
+    transform: translateY(-50%);
+    display: flex;
+    justify-content: space-between;
+    pointer-events: none;
+}
+
+.gallery-control {
+    width: 44px;
+    height: 44px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background-color: rgba(255, 255, 255, 0.95);
+    color: var(--color-text-primary);
+    cursor: pointer;
+    pointer-events: auto;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+    transition: transform 0.2s, background-color 0.2s;
+}
+
+.gallery-control:hover:not(:disabled) {
+    transform: scale(1.05);
+}
+
+.gallery-control:focus {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+}
+
+.gallery-control:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+.gallery-control svg {
+    width: 22px;
+    height: 22px;
+    stroke: currentColor;
+    fill: none;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    display: block;
+}
+
+.gallery-thumbs {
+    display: flex;
+    gap: var(--spacing-sm);
+    align-items: center;
+    padding: var(--spacing-sm) var(--spacing-base) 0;
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: thin;
+}
+
+.gallery-thumb {
+    flex: 0 0 auto;
+    width: 76px;
+    height: 57px;
+    padding: 0;
+    border: 2px solid transparent;
+    border-radius: var(--radius-sm);
+    background-color: var(--color-background-soft);
+    overflow: hidden;
+    cursor: pointer;
+    box-sizing: border-box;
+}
+
+.gallery-thumb img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+.gallery-thumb-fallback {
+    display: block;
+    width: 100%;
+    height: 100%;
+    background: linear-gradient(135deg, var(--color-background-soft) 0%, var(--color-border) 100%);
+}
+
+.gallery-thumb:hover {
+    border-color: var(--color-border);
+}
+
+/* The selected photo is marked by a border and a badge as well as by colour. */
+.gallery-thumb.is-selected {
+    border-color: var(--color-accent);
+}
+
+.gallery-thumb:focus {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+}
+
+@media (max-width: 420px) {
+    .gallery-thumb {
+        width: 64px;
+        height: 48px;
+    }
+
+    .gallery-position {
+        font-size: 12px;
+    }
+}
+
+@media (min-width: 768px) {
+    .gallery-stage {
+        border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+    }
+
+    .gallery-thumb {
+        width: 92px;
+        height: 69px;
+    }
+}
+
+@media (min-width: 1024px) {
+    .listing-gallery {
+        /* The desktop details layout puts the summary in its own column, so nothing overlaps the
+           thumbnails any more. */
+        padding-bottom: 0;
+    }
+
+    .gallery-stage {
+        aspect-ratio: 4 / 3;
+        border-radius: var(--radius-xl);
+    }
+
+    .gallery-thumbs {
+        padding: var(--spacing-md) 0 0;
+    }
+}
