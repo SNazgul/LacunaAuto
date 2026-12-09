@@ -27,6 +27,7 @@ import {
   liveCatalogSummary,
   pageSlice,
   priceOrderUrl,
+  publishedCatalogPages,
   publishedRows,
   totalPages,
   unpublishedRows,
@@ -791,14 +792,27 @@ test.describe("Live unpublished rows", () => {
 
     // The public contract itself, read through the Web host the browser uses: the paged route never
     // counts or windows an unpublished row, and the single-listing route answers 404 for one. The
-    // page size is the API's own maximum, so one request reads the whole published catalog.
-    const pagedResponse = await request.get(absoluteLiveUrl(`/api/listings/page?page=1&pageSize=${LIVE_MAX_PAGE_SIZE}`));
-    expect(pagedResponse.status(), "the paged route answers the Web host request").toBe(200);
-    const pagedBody = await pagedResponse.json();
-    expect(pagedBody.totalCount, "the paged count excludes unpublished rows").toBe(unfiltered.length);
-    expect(pagedBody.items.map((item: { id: number }) => item.id), "the paged items exclude unpublished rows")
+    // published catalog is bigger than the biggest page the API may serve, so the whole published set
+    // is read page by page at the API's own maximum page size and then reassembled.
+    const maxPageWindows = publishedCatalogPages(LIVE_MAX_PAGE_SIZE);
+    const readMaxPageIds: number[] = [];
+    for (const [index, expectedWindow] of maxPageWindows.entries()) {
+      const pageNumber = index + 1;
+      const pagedResponse = await request.get(
+        absoluteLiveUrl(`/api/listings/page?page=${pageNumber}&pageSize=${LIVE_MAX_PAGE_SIZE}`));
+      expect(pagedResponse.status(), `the paged route answers page ${pageNumber} of the catalog`).toBe(200);
+      const pagedBody = await pagedResponse.json();
+      expect(pagedBody.totalCount, `page ${pageNumber} counts published rows only`).toBe(unfiltered.length);
+      expect(pagedBody.pageSize, "the paged route echoes the requested page size").toBe(LIVE_MAX_PAGE_SIZE);
+      expect(pagedBody.totalPages, `page ${pageNumber} reports how many pages the catalog needs`)
+        .toBe(maxPageWindows.length);
+      const windowIds = pagedBody.items.map((item: { id: number }) => item.id);
+      expect(windowIds, `page ${pageNumber} holds exactly its own published window`).toEqual(idsOf(expectedWindow));
+      readMaxPageIds.push(...windowIds);
+    }
+
+    expect(readMaxPageIds, "every published row is reachable through the paged route, and no unpublished row is")
       .toEqual(publishedIds);
-    expect(pagedBody.pageSize, "the paged route echoes the requested page size").toBe(LIVE_MAX_PAGE_SIZE);
 
     for (const id of unpublishedIds) {
       const single = await request.get(absoluteLiveUrl(`/api/listings/${id}`));
@@ -1112,8 +1126,10 @@ test.describe("Live price ordering contract", () => {
     // Only the exact names are a price ordering. An unsupported spelling keeps the default ID order
     // and brings no currency requirement along with it.
     const unsupportedSort = await readPaged("sort=price-ascending");
+    const defaultOrder = byIdOrder(publishedRows());
+    expect(unsupportedSort.totalCount).toBe(defaultOrder.length);
     expect(idsIn(unsupportedSort), "an unsupported sort keeps the default ID order")
-      .toEqual(idsOf(byIdOrder(publishedRows())));
+      .toEqual(idsOf(defaultOrder.slice(0, LIVE_MAX_PAGE_SIZE)));
 
     // A price ordering with an absent, empty, or blank currency is a bad request, and the Web host
     // passes the API's ProblemDetails through unchanged rather than answering something else.

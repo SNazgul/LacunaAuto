@@ -14,11 +14,12 @@
 //
 // Every expectation comes from live/live-catalog.ts, the same catalog the harness wrote into the
 // isolated database and verified through the Web proxy. The listings API is never mocked here, and
-// Home itself is asserted to keep asking for the unfiltered catalog: the filter set stays in
-// Listings alone.
+// Home itself is asserted to ask for a bounded preview of the unfiltered catalog through the paged
+// route and never for the whole catalog: the filter set stays in Listings alone.
 import { expect, Locator, Page, test as baseTest } from "@playwright/test";
 import * as path from "node:path";
 import {
+  HOME_PREVIEW_PAGE_SIZE,
   LIVE_PAGE_SIZE,
   filterPublished,
   idsOf,
@@ -290,16 +291,22 @@ test.describe("Home search and filters controls", () => {
       await expect(homeFilters(page), `the filter accessible name is localized in ${language.language}`)
         .toHaveAccessibleName(language.filterName);
 
-      // Home keeps asking for the plain catalog: it carries no filter, and it never uses the paged
-      // Listings route that the filter set belongs to.
-      await expect.poll(() => catalogRequests.length, { message: "Home issued its own catalog request" })
+      // Home asks for its own bounded preview: the same paged route Listings uses, with only a window
+      // size on it and no filter. The unpaged catalog route is no longer a Home request.
+      await expect.poll(() => pagedRequests.length, { message: "Home issued its own preview request" })
         .toBeGreaterThan(0);
-      for (const request of catalogRequests) {
-        expect(request.searchParams.size, `Home's catalog request carries no filter: ${request.search}`)
-          .toBe(0);
+      for (const request of pagedRequests) {
+        expect(request.searchParams.size, `Home's preview request carries no filter: ${request.search}`)
+          .toBe(2);
+        expect(request.searchParams.get("page"), `Home's preview request asks for the first window: ${request.search}`)
+          .toBe("1");
+        expect(
+          request.searchParams.get("pageSize"),
+          `Home's preview request asks for ${HOME_PREVIEW_PAGE_SIZE} rows: ${request.search}`,
+        ).toBe(String(HOME_PREVIEW_PAGE_SIZE));
       }
 
-      expect(pagedRequests, "Home never uses the filtered paged listings route").toHaveLength(0);
+      expect(catalogRequests, "Home never requests the unpaged catalog route").toHaveLength(0);
     });
   }
 });
@@ -571,10 +578,10 @@ test.describe("Applied filters carried by the Home filters entry", () => {
 
       // Leaving the applied browse through the Listings back control and activating the Home filters
       // control re-enters that same applied browse instead of a plain one.
-      const requestsBeforeReEntry = pagedRequests.length;
       await page.locator(".page-header button.back-button").click();
       await waitForAppReady(page, ".home-page");
       await expect(homeRoot(page), "the Listings back control went Home").toBeVisible();
+      const requestsBeforeReEntry = pagedRequests.length;
 
       await focusByTabbing(page, homeFilters(page), 6, "Tab must reach the Home filter control again");
       await page.keyboard.press("Enter");

@@ -1,6 +1,24 @@
 import { test, expect } from "@playwright/test";
 import { gotoApp, ensurePreferences, DEFAULT_PREFERENCES, normalizeSpaces, allDisabled, waitForAppReady } from "../helpers/app";
 
+// Card payloads the mocked feed can repeat. Their ids stay clear of the Development seed, so a
+// silent fallback to real seed data would change what these cases see.
+const apiCard = (id: number) => ({
+  id, make: "API Motors", model: `Model ${id}`, trimOrVariant: null,
+  year: 2024, price: 1000 + id, originalCurrencyCode: "USD", mileage: 1000,
+  fuelType: "Petrol", transmission: "Manual", location: "API location",
+  imageUrl: null, isNew: false,
+});
+
+// The paged envelope the listings route answers with: one window plus the totals of the whole catalog.
+const pagedFeed = (windowSize: number, totalCount: number) => ({
+  items: Array.from({ length: windowSize }, (_, index) => apiCard(500 + index)),
+  page: 1,
+  pageSize: windowSize,
+  totalCount,
+  totalPages: Math.ceil(totalCount / windowSize),
+});
+
 test.describe("Home screen", () => {
   test("search control is a named control that navigates to listings", async ({ page }) => {
     await gotoApp(page, "/", ".home-page");
@@ -94,29 +112,57 @@ test.describe("Home screen", () => {
     expect(normalizeSpaces(await page.locator(".badge-new").first().innerText()).toLowerCase()).toBe("just added");
   });
 
-  test("home requests listings without make or sort parameters", async ({ page }) => {
-    const requests: string[] = [];
-    await page.route("**/api/listings*", async route => {
-      requests.push(route.request().url());
-      await route.fulfill({
-        json: [
-          {
-            id: 1, make: "Tesla", model: "Model 3", trimOrVariant: "Long Range",
-            year: 2023, price: 45000, originalCurrencyCode: "USD", mileage: 12000,
-            fuelType: "Electric", transmission: "Automatic", location: "Kyiv, Ukraine",
-            imageUrl: "/images/vehicles/tesla-model-3.svg", isNew: true,
-          },
-        ],
-      });
+  test("home asks for one bounded page and never downloads the catalog", async ({ page }) => {
+    const previewRequests: URL[] = [];
+    const catalogRequests: string[] = [];
+    page.on("request", request => {
+      const url = new URL(request.url());
+      if (url.pathname === "/api/listings/page") {
+        previewRequests.push(url);
+      } else if (url.pathname === "/api/listings") {
+        catalogRequests.push(`${url.pathname}${url.search}`);
+      }
     });
 
+    await page.route("**/api/listings/page*", route => route.fulfill({ json: pagedFeed(8, 132) }));
     await gotoApp(page, "/", ".home-page");
     await ensurePreferences(page, DEFAULT_PREFERENCES, ".home-page");
 
-    expect(requests.length).toBeGreaterThan(0);
-    const firstRequest = new URL(requests[0]);
-    expect(firstRequest.searchParams.get("make")).toBeNull();
-    expect(firstRequest.searchParams.get("sort")).toBeNull();
+    expect(previewRequests.length).toBeGreaterThan(0);
+    const request = previewRequests[0];
+    expect(request.pathname, "the feed reads the paged listings route").toBe("/api/listings/page");
+    expect(request.searchParams.get("page"), "it asks for the first window").toBe("1");
+    expect(request.searchParams.get("pageSize"), "it asks for a bounded window").toBe("8");
+    expect(request.searchParams.get("make"), "the feed carries no make filter").toBeNull();
+    expect(request.searchParams.get("sort"), "the feed carries no sort").toBeNull();
+    expect(catalogRequests, "the unpaged catalog route is never a feed request").toHaveLength(0);
+    expect(await page.locator(".listing-card").count(), "one bounded window is rendered").toBe(8);
+  });
+
+  test("the bounded feed says what it left out and offers one path to the catalog", async ({ page }) => {
+    await page.route("**/api/listings/page*", route => route.fulfill({ json: pagedFeed(8, 132) }));
+    await gotoApp(page, "/", ".home-page");
+    await ensurePreferences(page, DEFAULT_PREFERENCES, ".home-page");
+
+    const summary = page.locator(".feed-more-summary");
+    expect(normalizeSpaces(await summary.innerText()), "the feed names its own window and the catalog")
+      .toBe("Showing 8 of 132 listings");
+
+    const link = page.locator(".feed-more-link");
+    await expect(link, "the path to the catalog names itself").toHaveAccessibleName("See all listings");
+    await expect(link, "it is a real link to the listings route").toHaveAttribute("href", /\/listings$/);
+
+    for (let tab = 0; tab < 12; tab++) {
+      await page.keyboard.press("Tab");
+      if (await link.evaluate(element => element === document.activeElement)) {
+        break;
+      }
+    }
+    await expect(link, "Tab reaches the catalog link").toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page, "Enter follows it").toHaveURL(/\/listings$/);
+    await waitForAppReady(page, ".listings-page");
+    expect(await page.locator(".listing-card").count(), "the catalog answers the same first window").toBe(8);
   });
 
   test("first card click opens matching details", async ({ page }) => {

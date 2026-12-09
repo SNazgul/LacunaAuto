@@ -19,6 +19,7 @@ Continue milestone 2 browsing with shareable Listings state for published listin
 - [x] Add source-currency price ordering to published Listings pages, with API validation, URL recovery, localized conditional choices, and automated live browser coverage.
 - [x] Store each published listing's photos as ordered external references, expose them on details, use the first one as the card cover, and present them as an accessible localized gallery on Listing Details with fallbacks for a single photo, no photo, and a failed request.
 - [x] Support keyboard navigation from Home Search and restore applied Listings filters from Home Filters in the current app session.
+- [x] Limit Home to eight published cards via the existing paged catalog and link to all listings.
 
 Keep the next change as a small end-to-end slice. Authentication, listing management, photo upload/storage, chat, and Hybrid work remain separate.
 
@@ -27,6 +28,11 @@ Keep the next change as a small end-to-end slice. Authentication, listing manage
 Continue from the verified published browsing slice. Keep prices in each listing's original currency until real conversion is implemented.
 
 ## Recently Completed
+
+- Task 34 bounded Home feed verified locally on 2026-12-09.
+  - Home requests page 1 with a page size of 8. The paged route filters for publication and applies ID order and pagination in PostgreSQL. Home shows the preview count and links to the unfiltered Listings catalog in English, Ukrainian, and Russian.
+  - Chromium at 390 and 1440 px verified the Home request and response, eight rendered cards in ID order, and navigation to cards on later Listings pages. The isolated fixture had 132 published listings and eight unpublished controls. The catalog guard verified every published ID across pages. The public unpaged route returned all 132 published cards and remains a potentially unbounded compatibility endpoint.
+  - Solution restore and build passed. All 538 .NET tests, 9 fixture ownership checks, and 13 focused Home browser cases passed. The full Chromium live suite passed 60/60 and verified cleanup of both hosts, their ports, and the isolated PostgreSQL container and volume in run `live_20261209161237_zvs8uc`. See [Listings](../Product/Screens/ListingsPage.md).
 
 - Task 33 Home Search and Filters verified locally on 2026-12-09.
   - Home Search is a keyboard-operable link to `/listings`. Home Filters restores the last applied Listings URL in the current app session. It opens the existing dialog below 1024 px and focuses the sidebar on desktop. Closing the mobile dialog returns focus to the Listings trigger.
