@@ -44,6 +44,7 @@ import {
   publishedRowsWithOrderedPhotos,
   unpublishedPhotoUrls,
   unpublishedRows,
+  unpublishedRowsWithContact,
   LIVE_PAGE_SIZE,
   LIVE_FIXTURE_ROWS,
   type ApiDetailsImage,
@@ -62,6 +63,7 @@ import {
   endpointModeRequested,
   insertFixtureRows,
   readCatalogCounts,
+  readStoredContacts,
   startContainerTarget,
   waitForPostgres,
   type OwnershipRecorder,
@@ -375,6 +377,39 @@ const verifyOrderedPhotosOnTheDetailsRoute = async (): Promise<void> => {
   }
 };
 
+// A contact is details-only data, and the contact spec proves that over HTTP on both origins. What the
+// setup proves instead is the state underneath it: every contact the fixture declares really is stored,
+// including the contacts that belong to unpublished listings. A public route that answers 404 for a row
+// whose contact is not in the database would prove nothing about publication gating.
+const verifyStoredContactsAreInIsolatedDatabase = async (credentials: PostgresCredentials): Promise<void> => {
+  const storedContacts = await readStoredContacts(credentials);
+  const expectedContacts = LIVE_CATALOG_ROWS
+    .filter(row => row.publicPhone !== null)
+    .map(row => ({ id: row.id, isPublished: row.isPublished, publicPhone: row.publicPhone as string }))
+    .sort((left, right) => left.id - right.id);
+
+  if (JSON.stringify(storedContacts) !== JSON.stringify(expectedContacts)) {
+    throw new Error(
+      "The isolated database does not store the fixture contacts.\n" +
+      `  expected: ${JSON.stringify(expectedContacts)}\n` +
+      `  actual:   ${JSON.stringify(storedContacts)}`,
+    );
+  }
+
+  const privateContactRows = storedContacts.filter(row => !row.isPublished);
+  if (privateContactRows.length !== unpublishedRowsWithContact().length) {
+    throw new Error(
+      `The fixture declares ${unpublishedRowsWithContact().length} unpublished listings with a stored ` +
+      `contact, and the database holds ${privateContactRows.length}.`,
+    );
+  }
+
+  log(
+    `stored contacts verified: ${storedContacts.length} listings hold a contact, ` +
+    `${privateContactRows.length} of them unpublished (${privateContactRows.map(row => row.id).join(", ")})`,
+  );
+};
+
 // Kept local so the guard reads the published projection of the fixture rather than trusting a
 // single derivation path.
 const publishedMakes = (): string[] => liveCatalogSummary().makes as string[];
@@ -485,6 +520,20 @@ const main = async (): Promise<void> => {
         "The API applies the migrations and the Development seed before the fixture photos are written.",
       );
     }
+
+    // The same for the contact column: the Development seed wrote its fictitious contacts and this
+    // harness wrote the fixture contacts. A migration that did not apply, or a seed that stopped
+    // writing a contact, fails here instead of turning into a details screen that silently shows none.
+    const expectedContactRows = LIVE_CATALOG_ROWS.filter(row => row.publicPhone !== null).length;
+    if (counts.contactRows !== expectedContactRows) {
+      throw new Error(
+        `The isolated database holds ${counts.contactRows} listing rows with a contact, expected ` +
+        `${expectedContactRows}. The public_phone column comes from the migration and its values from ` +
+        "the Development seed plus the fixture rows.",
+      );
+    }
+
+    await verifyStoredContactsAreInIsolatedDatabase(credentialsFor(target));
 
     const web = startHost("Web", WEB_PROJECT, LIVE_WEB_HOST, LIVE_WEB_PORT, {
       ListingsApi__BaseUrl: liveApiOrigin(),

@@ -32,6 +32,12 @@ public sealed class VehicleListingDetailsModel
     /// </summary>
     public string? ImageUrl { get; init; }
 
+    /// <summary>
+    /// The listing's own public contact, exactly as the details route reported it, or null when the
+    /// listing supplies none. A card model has no such field, and the value never reaches an account.
+    /// </summary>
+    public string? PublicPhone { get; init; }
+
     public bool IsNew { get; init; }
 
     /// <summary>

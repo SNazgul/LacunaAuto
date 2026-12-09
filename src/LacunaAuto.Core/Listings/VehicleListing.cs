@@ -28,6 +28,12 @@ public sealed class VehicleListing
 
     public string? ImageUrl { get; set; }
 
+    /// <summary>
+    /// The phone the listing itself offers to buyers as its public contact. It belongs to the listing,
+    /// not to an account, and a listing that supplies none keeps it null.
+    /// </summary>
+    public string? PublicPhone { get; set; }
+
     public bool IsNew { get; set; }
 
     public bool IsPublished { get; set; }

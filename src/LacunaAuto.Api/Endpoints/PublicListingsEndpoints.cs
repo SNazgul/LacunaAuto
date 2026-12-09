@@ -47,7 +47,10 @@ public static class PublicListingsEndpoints
                     var publishedListingsQuery = CreatePublishedListingsQuery(dbContext, normalizedMake, normalizedModel: null);
                     var orderedListingsQuery = ApplySort(publishedListingsQuery, normalizedSort);
 
-                    var publishedListings = await SelectPublicListingProjection(dbContext, orderedListingsQuery)
+                    var publishedListings = await SelectPublicListingProjection(
+                            dbContext,
+                            orderedListingsQuery,
+                            detailsOnly: false)
                         .ToListAsync(cancellationToken);
 
                     // A card needs one reference: the cover the store already resolved beside the rest
@@ -134,7 +137,7 @@ public static class PublicListingsEndpoints
             .AllowAnonymous()
             .WithName("GetListing")
             .WithSummary("Gets a published listing by ID.")
-            .WithDescription("Returns the fields used by the current details screen plus the listing's photos in the listing's own order. `imageUrl` is the cover: the first ordered photo, or the listing's stored singleton reference when it has no ordered photos. Unpublished and missing listings return 404, and an unpublished listing's photos are never read.")
+            .WithDescription("Returns the fields used by the current details screen plus the listing's photos in the listing's own order. `imageUrl` is the cover: the first ordered photo, or the listing's stored singleton reference when it has no ordered photos. `publicPhone` is the listing's own public contact as stored when supplied; it appears on this route only and never on a catalog or Home card. Unpublished and missing listings return 404, and an unpublished listing's photos are never read.")
             .ProducesProblem(StatusCodes.Status500InternalServerError);
 
         return endpoints;
@@ -146,7 +149,8 @@ public static class PublicListingsEndpoints
         var listing = await SelectPublicListingProjection(
                 dbContext,
                 dbContext.Listings.AsNoTracking()
-                    .Where(listing => listing.IsPublished && listing.Id == id))
+                    .Where(listing => listing.IsPublished && listing.Id == id),
+                detailsOnly: true)
             .SingleOrDefaultAsync(cancellationToken);
 
         if (listing is null)
@@ -464,7 +468,8 @@ public static class PublicListingsEndpoints
                 dbContext,
                 ApplySort(filteredListingsQuery, normalizedSort)
                     .Skip(offset)
-                    .Take(normalizedPageSize))
+                    .Take(normalizedPageSize),
+                detailsOnly: false)
             .ToListAsync(cancellationToken);
 
         return TypedResults.Ok(
@@ -1009,10 +1014,48 @@ public static class PublicListingsEndpoints
         return Convert.ToHexString(hash.AsSpan(0, 8));
     }
 
+    // The read every public listing route shares. `detailsOnly` decides the shape: a card read never
+    // asks the store for the contact column at all, while a details read takes it in the same row query.
+    // The contact is the listing's own column - never read from or joined to an account - and this
+    // projection only ever runs over published listings.
     private static IQueryable<PublicListingProjection> SelectPublicListingProjection(
         LacunaAutoDbContext dbContext,
-        IQueryable<VehicleListing> listings)
+        IQueryable<VehicleListing> listings,
+        bool detailsOnly = false)
     {
+        // Two selects rather than one select with a condition, so the card SQL holds no reference to
+        // the contact column instead of a branch that still reads it. The cover is chosen by the store,
+        // in the listing's own deterministic order (position first, stored row id last), and only that
+        // one reference leaves the database; a catalog read never loads every photo of every card.
+        if (!detailsOnly)
+        {
+            return listings.Select(
+                listing =>
+                    new PublicListingProjection
+                    {
+                        Id = listing.Id,
+                        Make = listing.Make,
+                        Model = listing.Model,
+                        TrimOrVariant = listing.TrimOrVariant,
+                        Year = listing.Year,
+                        Price = listing.Price,
+                        OriginalCurrencyCode = listing.OriginalCurrencyCode,
+                        Mileage = listing.Mileage,
+                        FuelType = listing.FuelType,
+                        Transmission = listing.Transmission,
+                        BodyType = listing.BodyType,
+                        Location = listing.Location,
+                        ImageUrl = listing.ImageUrl,
+                        CoverUrl = dbContext.ListingImages
+                            .Where(image => image.ListingId == listing.Id)
+                            .OrderBy(image => image.Position)
+                            .ThenBy(image => image.Id)
+                            .Select(image => image.Url)
+                            .FirstOrDefault(),
+                        IsNew = listing.IsNew
+                    });
+        }
+
         return listings.Select(
             listing =>
                 new PublicListingProjection
@@ -1030,11 +1073,7 @@ public static class PublicListingsEndpoints
                     BodyType = listing.BodyType,
                     Location = listing.Location,
                     ImageUrl = listing.ImageUrl,
-                    // The cover is chosen by the store, in the listing's own deterministic order
-                    // (position first, stored row id last), and only that one reference leaves the
-                    // database. A catalog read never loads every photo of every card just to learn
-                    // which one comes first. This projection only ever runs over published listings,
-                    // so the photos of an unpublished listing are not read here either.
+                    PublicPhone = listing.PublicPhone,
                     CoverUrl = dbContext.ListingImages
                         .Where(image => image.ListingId == listing.Id)
                         .OrderBy(image => image.Position)
@@ -1098,6 +1137,7 @@ public static class PublicListingsEndpoints
 
     private static PublicListingCardDto MapPublicListingCard(PublicListingProjection listing)
     {
+        // A card stays the shape it already was: the contact belongs to the details contract only.
         return new PublicListingCardDto
         {
             Id = listing.Id,
@@ -1117,8 +1157,8 @@ public static class PublicListingsEndpoints
         };
     }
 
-    // Details keep every card field identical to the card contract and add only the ordered photos,
-    // so the same listing cannot show one cover on a card and another one on its details screen.
+    // Details keep every card field identical to the card contract and add only the ordered photos and
+    // the listing's own contact, so a card and its details screen can never disagree about the cover.
     private static PublicListingDetailsDto MapPublicListingDetails(
         PublicListingProjection listing,
         IReadOnlyDictionary<int, List<PublicListingImageDto>> imagesByListingId)
@@ -1138,6 +1178,8 @@ public static class PublicListingsEndpoints
             BodyType = listing.BodyType?.ToString(),
             Location = listing.Location,
             ImageUrl = ResolveCoverUrl(listing),
+            // The UI validates the stored value before constructing a telephone link.
+            PublicPhone = listing.PublicPhone,
             IsNew = listing.IsNew,
             Images = imagesByListingId.TryGetValue(listing.Id, out var listingImages)
                 ? listingImages
@@ -1177,6 +1219,9 @@ public static class PublicListingsEndpoints
         // The first photo of this listing's own order as the store resolved it, or null when the
         // listing has no ordered photos.
         public string? CoverUrl { get; init; }
+
+        // The listing's own contact as the row holds it. Only a details read selects it.
+        public string? PublicPhone { get; init; }
 
         public required bool IsNew { get; init; }
     }

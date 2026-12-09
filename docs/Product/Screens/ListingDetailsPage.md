@@ -16,6 +16,7 @@ This page shows one published listing: its photos, its own amount, and its quick
 - Every visible and accessible gallery string — the group and toolbar names, the control names, the position, the thumbnail names, the photo alternatives, the unavailable label, and the empty state — is localized in English, Ukrainian, and Russian with the same placeholders, and the photo references themselves are never translated.
 - The populated, selected, and fallback states are used at 390, 768, and 1440 CSS pixels: the stage keeps its box, every thumbnail is visible and inside the gallery, the chosen thumbnail is scrolled into view, and nothing adds horizontal overflow to the page. Below 420 px the thumbnails and the position label shrink; from 768 px and from 1024 px the stage gains its larger radii and the desktop details layout removes the overlap that would otherwise cover the strip.
 - The listing's price stays in its own source currency, and mileage, year, fuel, transmission, and location keep their existing localized presentation. The header control returns to the listings link the card was opened from, including its applied filters and page.
+- When the listing supplies a contact the screen can act on, one compact contact block appears between the description and the seller-contact controls: a localized label (`Phone`) and the number itself as a single call control whose accessible name says what it does (`Call +1 202 555 0101`). When the listing supplies no contact — or supplies a value that is not an international number — the block is absent entirely: not an empty box, not a disabled control, not a control built from arbitrary stored text. The rest of the screen, including the seller-contact controls, keeps its existing place either way.
 
 ## Photo contract
 
@@ -28,6 +29,16 @@ This page shows one published listing: its photos, its own amount, and its quick
 - The stored order survives both directions of the schema change. Applying the change carries an existing listing's own picture forward as position 1 rather than discarding it, so upgraded rows and existing callers keep the photo they already showed; rolling it back removes only the ordered table, so every pre-gallery row and reader keeps working from its own `image_url`.
 - The Web host forwards the details route unchanged: the ordered references reach the browser in the order the API produced them, and an unpublished id reaches the browser as a JSON 404 rather than as a re-rendered HTML not-found page.
 
+## Contact contract
+
+Published listing details can include an optional `publicPhone` field. The value comes from the listing's nullable `public_phone` column. Listings without a stored phone omit the field. The catalog and its cards carry no contact data. The Details API and Web proxy return 404 for an unpublished listing.
+
+The screen displays one localized phone section with the stored number as a selectable link. It accepts a leading `+`, a nonzero first digit, 8 to 15 ASCII digits, and the common formatting separators space, hyphen, parentheses, and dot. The `tel:` address contains just the leading `+` and digits. When a listing has no usable phone, the screen omits the contact section.
+
+The Development seed uses fictitious numbers and preserves any existing value. The live fixture also contains published listings with a missing or unusable phone and unpublished listings with stored phones.
+
 ## Remaining scope
 
 Photo upload, storage, delivery, and provider integration are not part of this screen; the store keeps references only. Private and chat attachments, authentication, listing editing, and provider-backed image processing are separate work. Only the photos the Development seed and the live fixture already carry exist today, so no listing has more than three photos, and no derived variant, thumbnail crop, or original-file retention is implemented.
+
+Contact capture, editing, verification, and any seller-facing contact flow are separate work: this screen only publishes the contact a listing already owns. Today the only stored contacts are the Development seed's fictitious `+1 202 555 01xx` numbers, so no public listing carries a real subscriber's number. The seller-contact controls beside the contact block remain placeholders until private listing chat exists.

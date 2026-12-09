@@ -700,7 +700,11 @@ test("Web forwards the live API contract and keeps missing details as JSON 404",
 
   const detail = await request.get(absoluteUrl(`/api/listings/${cards[0].id}`));
   expect(detail.status()).toBe(200);
-  const { images, ...detailCard } = await detail.json();
+  const { images, publicPhone, ...detailCard } = await detail.json();
+  expect(publicPhone).toBe("+1 202 555 0101");
+  for (const card of cards) {
+    expect(card).not.toHaveProperty("publicPhone");
+  }
   expect(detailCard).toEqual(cards[0]);
   expect(images).toEqual([
     { position: 1, url: cards[0].imageUrl },

@@ -219,6 +219,12 @@
   <data name="ContactSeller" xml:space="preserve">
     <value>Contact seller</value>
   </data>
+  <data name="ListingPhoneLabel" xml:space="preserve">
+    <value>Phone</value>
+  </data>
+  <data name="CallListingPhone" xml:space="preserve">
+    <value>Call {0}</value>
+  </data>
   <data name="Call" xml:space="preserve">
     <value>Call</value>
   </data>

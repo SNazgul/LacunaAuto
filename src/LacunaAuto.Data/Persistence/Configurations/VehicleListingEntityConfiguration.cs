@@ -78,6 +78,12 @@ internal sealed class VehicleListingEntityConfiguration : IEntityTypeConfigurati
             .HasColumnName("image_url")
             .HasMaxLength(512);
 
+        // The listing's own contact text, kept exactly as the listing holds it - a plain nullable column
+        // rather than a store-enforced phone grammar. Judging a stored value is the reader's job.
+        builder.Property(listing => listing.PublicPhone)
+            .HasColumnName("public_phone")
+            .HasMaxLength(32);
+
         builder.Property(listing => listing.IsNew)
             .HasColumnName("is_new")
             .IsRequired();

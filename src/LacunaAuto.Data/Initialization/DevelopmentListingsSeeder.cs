@@ -119,8 +119,15 @@ public static class DevelopmentListingsSeeder
         target.ImageUrl = source.ImageUrl;
         target.IsNew = source.IsNew;
         target.IsPublished = source.IsPublished;
+
+        // The contact is the one field the seed does not rewrite in place: it fills a listing that has
+        // none and never replaces a contact the listing already carries.
+        target.PublicPhone ??= source.PublicPhone;
     }
 
+    // The fictitious contacts the Development catalog offers: every value sits in the +1 202 555 01xx
+    // range reserved for fictional numbers and mirrors its listing id. Listing 5 keeps no contact - the
+    // published listing that supplies none, which every reader of the details contract must handle.
     private static List<SeedListing> CreateSeedCatalog()
     {
         return
@@ -140,6 +147,7 @@ public static class DevelopmentListingsSeeder
                     Transmission = TransmissionType.Automatic,
                     BodyType = BodyType.Sedan,
                     Location = "Kyiv, Ukraine",
+                    PublicPhone = "+1 202 555 0101",
                     ImageUrl = "/images/vehicles/tesla-model-3.svg",
                     IsNew = true,
                     IsPublished = true
@@ -164,6 +172,7 @@ public static class DevelopmentListingsSeeder
                     Transmission = TransmissionType.Automatic,
                     BodyType = BodyType.SUV,
                     Location = "Lviv, Ukraine",
+                    PublicPhone = "+1 202 555 0102",
                     ImageUrl = "/images/vehicles/bmw-x5.svg",
                     IsNew = false,
                     IsPublished = true
@@ -187,6 +196,7 @@ public static class DevelopmentListingsSeeder
                     Transmission = TransmissionType.Automatic,
                     BodyType = BodyType.SUV,
                     Location = "Odesa, Ukraine",
+                    PublicPhone = "+1 202 555 0103",
                     ImageUrl = "/images/vehicles/toyota-rav4.svg",
                     IsNew = true,
                     IsPublished = true
@@ -207,13 +217,16 @@ public static class DevelopmentListingsSeeder
                     Transmission = TransmissionType.Automatic,
                     BodyType = BodyType.Sedan,
                     Location = "Dnipro, Ukraine",
+                    PublicPhone = "+1 202 555 0104",
                     ImageUrl = "/images/vehicles/mercedes-c-class.svg",
                     IsNew = false,
                     IsPublished = true
                 },
                 ["/images/vehicles/mercedes-c-class.svg"]),
             // The published no-image state: no ordered photo and no legacy singleton, so every reader
-            // has to fall back to the placeholder rather than invent a cover.
+            // has to fall back to the placeholder rather than invent a cover. It is also the published
+            // listing that supplies no contact at all, so a details reader has to keep offering no
+            // contact control for it.
             new SeedListing(
                 new VehicleListing
                 {
@@ -229,6 +242,7 @@ public static class DevelopmentListingsSeeder
                     Transmission = TransmissionType.Automatic,
                     BodyType = BodyType.SUV,
                     Location = "Kharkiv, Ukraine",
+                    PublicPhone = null,
                     ImageUrl = null,
                     IsNew = false,
                     IsPublished = true
@@ -249,6 +263,7 @@ public static class DevelopmentListingsSeeder
                     Transmission = TransmissionType.Automatic,
                     BodyType = BodyType.SUV,
                     Location = "Kyiv, Ukraine",
+                    PublicPhone = "+1 202 555 0106",
                     ImageUrl = "/images/vehicles/audi-q5.svg",
                     IsNew = true,
                     IsPublished = true
@@ -273,6 +288,7 @@ public static class DevelopmentListingsSeeder
                     Transmission = TransmissionType.Manual,
                     BodyType = BodyType.Coupe,
                     Location = "Lviv, Ukraine",
+                    PublicPhone = "+1 202 555 0107",
                     ImageUrl = "/images/vehicles/ford-mustang.svg",
                     IsNew = false,
                     IsPublished = true
@@ -293,6 +309,7 @@ public static class DevelopmentListingsSeeder
                     Transmission = TransmissionType.Automatic,
                     BodyType = BodyType.SUV,
                     Location = "Odesa, Ukraine",
+                    PublicPhone = "+1 202 555 0108",
                     ImageUrl = "/images/vehicles/honda-crv.svg",
                     IsNew = true,
                     IsPublished = true

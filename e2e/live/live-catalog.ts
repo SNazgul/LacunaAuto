@@ -27,6 +27,11 @@ export type LiveListingRow = {
   // still shows. The fixture rows keep it null so the browser renders the card placeholder and makes
   // no extra image request; only the Development seed rows and 9016 carry a value here.
   imageUrl: string | null;
+  // The listing's own public contact, exactly as the store keeps it. Only the details route reports it;
+  // no card response does. null is a listing that supplies no contact at all, and it is the shape every
+  // reader has to keep handling. Every non-null value below is built on the +1 202 555 01xx range
+  // reserved for fictional numbers, so no fixture contact can ever reach a real subscriber.
+  publicPhone: string | null;
   isNew: boolean;
   isPublished: boolean;
 };
@@ -53,14 +58,16 @@ export const LIVE_MAX_PAGE_SIZE = 24;
 // compares the API's own answer against this mirror, so a seed change surfaces as a setup
 // failure rather than as a wrong expectation.
 export const DEVELOPMENT_SEED_ROWS: LiveListingRow[] = [
-  { id: 1, make: "Tesla", model: "Model 3", trimOrVariant: "Long Range", year: 2023, price: "45000.00", currency: "USD", mileage: 12000, fuelType: "Electric", transmission: "Automatic", bodyType: "Sedan", location: "Kyiv, Ukraine", imageUrl: "/images/vehicles/tesla-model-3.svg", isNew: true, isPublished: true },
-  { id: 2, make: "BMW", model: "X5", trimOrVariant: "xDrive40i", year: 2022, price: "62000.00", currency: "EUR", mileage: 25000, fuelType: "Petrol", transmission: "Automatic", bodyType: "SUV", location: "Lviv, Ukraine", imageUrl: "/images/vehicles/bmw-x5.svg", isNew: false, isPublished: true },
-  { id: 3, make: "Toyota", model: "RAV4", trimOrVariant: "Hybrid", year: 2023, price: "1520000.00", currency: "UAH", mileage: 8000, fuelType: "Hybrid", transmission: "Automatic", bodyType: "SUV", location: "Odesa, Ukraine", imageUrl: "/images/vehicles/toyota-rav4.svg", isNew: true, isPublished: true },
-  { id: 4, make: "Mercedes-Benz", model: "C-Class", trimOrVariant: "C 200", year: 2021, price: "42000.00", currency: "EUR", mileage: 35000, fuelType: "Petrol", transmission: "Automatic", bodyType: "Sedan", location: "Dnipro, Ukraine", imageUrl: "/images/vehicles/mercedes-c-class.svg", isNew: false, isPublished: true },
-  { id: 5, make: "Volkswagen", model: "Tiguan", trimOrVariant: "R-Line", year: 2022, price: "1390000.00", currency: "UAH", mileage: 18000, fuelType: "Diesel", transmission: "Automatic", bodyType: "SUV", location: "Kharkiv, Ukraine", imageUrl: null, isNew: false, isPublished: true },
-  { id: 6, make: "Audi", model: "Q5", trimOrVariant: "Premium Plus", year: 2023, price: "55000.00", currency: "USD", mileage: 5000, fuelType: "Petrol", transmission: "Automatic", bodyType: "SUV", location: "Kyiv, Ukraine", imageUrl: "/images/vehicles/audi-q5.svg", isNew: true, isPublished: true },
-  { id: 7, make: "Ford", model: "Mustang", trimOrVariant: "GT", year: 2022, price: "48000.00", currency: "USD", mileage: 15000, fuelType: "Petrol", transmission: "Manual", bodyType: "Coupe", location: "Lviv, Ukraine", imageUrl: "/images/vehicles/ford-mustang.svg", isNew: false, isPublished: true },
-  { id: 8, make: "Honda", model: "CR-V", trimOrVariant: "EX-L", year: 2023, price: "36000.00", currency: "USD", mileage: 6000, fuelType: "Petrol", transmission: "Automatic", bodyType: "SUV", location: "Odesa, Ukraine", imageUrl: "/images/vehicles/honda-crv.svg", isNew: true, isPublished: true },
+  { id: 1, make: "Tesla", model: "Model 3", trimOrVariant: "Long Range", year: 2023, price: "45000.00", currency: "USD", mileage: 12000, fuelType: "Electric", transmission: "Automatic", bodyType: "Sedan", location: "Kyiv, Ukraine", imageUrl: "/images/vehicles/tesla-model-3.svg", publicPhone: "+1 202 555 0101", isNew: true, isPublished: true },
+  { id: 2, make: "BMW", model: "X5", trimOrVariant: "xDrive40i", year: 2022, price: "62000.00", currency: "EUR", mileage: 25000, fuelType: "Petrol", transmission: "Automatic", bodyType: "SUV", location: "Lviv, Ukraine", imageUrl: "/images/vehicles/bmw-x5.svg", publicPhone: "+1 202 555 0102", isNew: false, isPublished: true },
+  { id: 3, make: "Toyota", model: "RAV4", trimOrVariant: "Hybrid", year: 2023, price: "1520000.00", currency: "UAH", mileage: 8000, fuelType: "Hybrid", transmission: "Automatic", bodyType: "SUV", location: "Odesa, Ukraine", imageUrl: "/images/vehicles/toyota-rav4.svg", publicPhone: "+1 202 555 0103", isNew: true, isPublished: true },
+  { id: 4, make: "Mercedes-Benz", model: "C-Class", trimOrVariant: "C 200", year: 2021, price: "42000.00", currency: "EUR", mileage: 35000, fuelType: "Petrol", transmission: "Automatic", bodyType: "Sedan", location: "Dnipro, Ukraine", imageUrl: "/images/vehicles/mercedes-c-class.svg", publicPhone: "+1 202 555 0104", isNew: false, isPublished: true },
+  // The published listing that offers nothing extra: no ordered photo, no legacy reference, and no
+  // contact. Every reader has to keep showing this row without inventing either.
+  { id: 5, make: "Volkswagen", model: "Tiguan", trimOrVariant: "R-Line", year: 2022, price: "1390000.00", currency: "UAH", mileage: 18000, fuelType: "Diesel", transmission: "Automatic", bodyType: "SUV", location: "Kharkiv, Ukraine", imageUrl: null, publicPhone: null, isNew: false, isPublished: true },
+  { id: 6, make: "Audi", model: "Q5", trimOrVariant: "Premium Plus", year: 2023, price: "55000.00", currency: "USD", mileage: 5000, fuelType: "Petrol", transmission: "Automatic", bodyType: "SUV", location: "Kyiv, Ukraine", imageUrl: "/images/vehicles/audi-q5.svg", publicPhone: "+1 202 555 0106", isNew: true, isPublished: true },
+  { id: 7, make: "Ford", model: "Mustang", trimOrVariant: "GT", year: 2022, price: "48000.00", currency: "USD", mileage: 15000, fuelType: "Petrol", transmission: "Manual", bodyType: "Coupe", location: "Lviv, Ukraine", imageUrl: "/images/vehicles/ford-mustang.svg", publicPhone: "+1 202 555 0107", isNew: false, isPublished: true },
+  { id: 8, make: "Honda", model: "CR-V", trimOrVariant: "EX-L", year: 2023, price: "36000.00", currency: "USD", mileage: 6000, fuelType: "Petrol", transmission: "Automatic", bodyType: "SUV", location: "Odesa, Ukraine", imageUrl: "/images/vehicles/honda-crv.svg", publicPhone: "+1 202 555 0108", isNew: true, isPublished: true },
 ];
 
 // The live-only rows. Ids stay far above the Development seed so a fixture row can never be
@@ -68,36 +75,48 @@ export const DEVELOPMENT_SEED_ROWS: LiveListingRow[] = [
 // its neighbours: 9001 sits below the applied lower bound, 9010 above the applied upper bound,
 // 9002 and 9005 sit exactly on those bounds, 9003 is the fractional amount, 9013 holds the same
 // amount as the USD lower bound in EUR, 9016 has no body type, and 9017/9018 are unpublished.
+//
+// The contact column follows the same rule as every other fixture field: a row carries one only where
+// a case needs it. 9016 is the published live-only row that offers a usable contact, 9004 is the
+// published row that stores a contact no reader may turn into a dial link, and the other published
+// live-only rows keep none, so the published-without-contact shape stays well covered. 9017 and 9018
+// carry a stored contact even though no public reader may ever see it - a contact that belongs to an
+// unpublished listing and still reaches a public response is exactly as much of a leak as one of their
+// private photos, and a value nothing else in the fixture uses makes that unambiguous.
 export const LIVE_FIXTURE_ROWS: LiveListingRow[] = [
   // SUV rows in the applied source currency: 9001 and 9010 are the two rows the price bounds remove.
-  { id: 9001, make: "Kia", model: "Sportage", trimOrVariant: "EX", year: 2016, price: "18000.00", currency: "USD", mileage: 120000, fuelType: "Petrol", transmission: "Automatic", bodyType: "SUV", location: "Kyiv, Ukraine", imageUrl: null, isNew: false, isPublished: true },
-  { id: 9002, make: "Kia", model: "Sportage", trimOrVariant: "Comfort", year: 2017, price: "25000.00", currency: "USD", mileage: 110000, fuelType: "Petrol", transmission: "Automatic", bodyType: "SUV", location: "Lviv, Ukraine", imageUrl: null, isNew: false, isPublished: true },
-  { id: 9003, make: "Kia", model: "Sorento", trimOrVariant: "Upgrade", year: 2018, price: "27500.50", currency: "USD", mileage: 100000, fuelType: "Diesel", transmission: "Automatic", bodyType: "SUV", location: "Odesa, Ukraine", imageUrl: null, isNew: false, isPublished: true },
-  { id: 9004, make: "Skoda", model: "Karoq", trimOrVariant: "Ambition", year: 2019, price: "30000.00", currency: "USD", mileage: 90000, fuelType: "Diesel", transmission: "Automatic", bodyType: "SUV", location: "Dnipro, Ukraine", imageUrl: null, isNew: false, isPublished: true },
-  { id: 9005, make: "Skoda", model: "Karoq", trimOrVariant: "Style", year: 2020, price: "35000.00", currency: "USD", mileage: 80000, fuelType: "Petrol", transmission: "Manual", bodyType: "SUV", location: "Kharkiv, Ukraine", imageUrl: null, isNew: false, isPublished: true },
-  { id: 9006, make: "Kia", model: "Sportage", trimOrVariant: "Premium", year: 2021, price: "40000.00", currency: "USD", mileage: 70000, fuelType: "Petrol", transmission: "Automatic", bodyType: "SUV", location: "Kyiv, Ukraine", imageUrl: null, isNew: false, isPublished: true },
-  { id: 9007, make: "Skoda", model: "Kodiaq", trimOrVariant: "Laurin", year: 2022, price: "50000.00", currency: "USD", mileage: 60000, fuelType: "Diesel", transmission: "Automatic", bodyType: "SUV", location: "Lviv, Ukraine", imageUrl: null, isNew: false, isPublished: true },
-  { id: 9008, make: "Skoda", model: "Kodiaq", trimOrVariant: "Elite", year: 2023, price: "47000.00", currency: "USD", mileage: 55000, fuelType: "Diesel", transmission: "Automatic", bodyType: "SUV", location: "Dnipro, Ukraine", imageUrl: null, isNew: false, isPublished: true },
-  { id: 9009, make: "Kia", model: "Sorento", trimOrVariant: "Elegant", year: 2023, price: "55000.00", currency: "USD", mileage: 50000, fuelType: "Hybrid", transmission: "Automatic", bodyType: "SUV", location: "Odesa, Ukraine", imageUrl: null, isNew: false, isPublished: true },
-  { id: 9010, make: "Kia", model: "Sorento", trimOrVariant: "Platinum", year: 2024, price: "68000.00", currency: "USD", mileage: 30000, fuelType: "Hybrid", transmission: "Automatic", bodyType: "SUV", location: "Kyiv, Ukraine", imageUrl: null, isNew: false, isPublished: true },
+  { id: 9001, make: "Kia", model: "Sportage", trimOrVariant: "EX", year: 2016, price: "18000.00", currency: "USD", mileage: 120000, fuelType: "Petrol", transmission: "Automatic", bodyType: "SUV", location: "Kyiv, Ukraine", imageUrl: null, publicPhone: null, isNew: false, isPublished: true },
+  { id: 9002, make: "Kia", model: "Sportage", trimOrVariant: "Comfort", year: 2017, price: "25000.00", currency: "USD", mileage: 110000, fuelType: "Petrol", transmission: "Automatic", bodyType: "SUV", location: "Lviv, Ukraine", imageUrl: null, publicPhone: null, isNew: false, isPublished: true },
+  { id: 9003, make: "Kia", model: "Sorento", trimOrVariant: "Upgrade", year: 2018, price: "27500.50", currency: "USD", mileage: 100000, fuelType: "Diesel", transmission: "Automatic", bodyType: "SUV", location: "Odesa, Ukraine", imageUrl: null, publicPhone: null, isNew: false, isPublished: true },
+  // A stored contact that is not a number this screen may act on: the fictitious 202 555 01xx block
+  // written with trailing text, so it fails the accepted pattern and must never become a dial link.
+  { id: 9004, make: "Skoda", model: "Karoq", trimOrVariant: "Ambition", year: 2019, price: "30000.00", currency: "USD", mileage: 90000, fuelType: "Diesel", transmission: "Automatic", bodyType: "SUV", location: "Dnipro, Ukraine", imageUrl: null, publicPhone: "+1 202 555 0111 ext 4", isNew: false, isPublished: true },
+  { id: 9005, make: "Skoda", model: "Karoq", trimOrVariant: "Style", year: 2020, price: "35000.00", currency: "USD", mileage: 80000, fuelType: "Petrol", transmission: "Manual", bodyType: "SUV", location: "Kharkiv, Ukraine", imageUrl: null, publicPhone: null, isNew: false, isPublished: true },
+  { id: 9006, make: "Kia", model: "Sportage", trimOrVariant: "Premium", year: 2021, price: "40000.00", currency: "USD", mileage: 70000, fuelType: "Petrol", transmission: "Automatic", bodyType: "SUV", location: "Kyiv, Ukraine", imageUrl: null, publicPhone: null, isNew: false, isPublished: true },
+  { id: 9007, make: "Skoda", model: "Kodiaq", trimOrVariant: "Laurin", year: 2022, price: "50000.00", currency: "USD", mileage: 60000, fuelType: "Diesel", transmission: "Automatic", bodyType: "SUV", location: "Lviv, Ukraine", imageUrl: null, publicPhone: null, isNew: false, isPublished: true },
+  { id: 9008, make: "Skoda", model: "Kodiaq", trimOrVariant: "Elite", year: 2023, price: "47000.00", currency: "USD", mileage: 55000, fuelType: "Diesel", transmission: "Automatic", bodyType: "SUV", location: "Dnipro, Ukraine", imageUrl: null, publicPhone: null, isNew: false, isPublished: true },
+  { id: 9009, make: "Kia", model: "Sorento", trimOrVariant: "Elegant", year: 2023, price: "55000.00", currency: "USD", mileage: 50000, fuelType: "Hybrid", transmission: "Automatic", bodyType: "SUV", location: "Odesa, Ukraine", imageUrl: null, publicPhone: null, isNew: false, isPublished: true },
+  { id: 9010, make: "Kia", model: "Sorento", trimOrVariant: "Platinum", year: 2024, price: "68000.00", currency: "USD", mileage: 30000, fuelType: "Hybrid", transmission: "Automatic", bodyType: "SUV", location: "Kyiv, Ukraine", imageUrl: null, publicPhone: null, isNew: false, isPublished: true },
   // One row per remaining body type, so every selector choice narrows to a known slice.
-  { id: 9011, make: "Ford", model: "Focus", trimOrVariant: "Titanium", year: 2019, price: "17500.00", currency: "USD", mileage: 95000, fuelType: "Petrol", transmission: "Manual", bodyType: "Hatchback", location: "Kyiv, Ukraine", imageUrl: null, isNew: false, isPublished: true },
-  { id: 9012, make: "Ford", model: "Focus", trimOrVariant: "Active", year: 2021, price: "22000.00", currency: "USD", mileage: 75000, fuelType: "Petrol", transmission: "Manual", bodyType: "Hatchback", location: "Lviv, Ukraine", imageUrl: null, isNew: false, isPublished: true },
+  { id: 9011, make: "Ford", model: "Focus", trimOrVariant: "Titanium", year: 2019, price: "17500.00", currency: "USD", mileage: 95000, fuelType: "Petrol", transmission: "Manual", bodyType: "Hatchback", location: "Kyiv, Ukraine", imageUrl: null, publicPhone: null, isNew: false, isPublished: true },
+  { id: 9012, make: "Ford", model: "Focus", trimOrVariant: "Active", year: 2021, price: "22000.00", currency: "USD", mileage: 75000, fuelType: "Petrol", transmission: "Manual", bodyType: "Hatchback", location: "Lviv, Ukraine", imageUrl: null, publicPhone: null, isNew: false, isPublished: true },
   // The same amount as the applied USD lower bound, held in EUR: no USD bound may match it.
-  { id: 9013, make: "Skoda", model: "Octavia", trimOrVariant: "Combi", year: 2020, price: "25000.00", currency: "EUR", mileage: 85000, fuelType: "Diesel", transmission: "Manual", bodyType: "Wagon", location: "Odesa, Ukraine", imageUrl: null, isNew: false, isPublished: true },
-  { id: 9014, make: "Renault", model: "Kangoo", trimOrVariant: "Life", year: 2018, price: "21000.00", currency: "USD", mileage: 105000, fuelType: "Diesel", transmission: "Manual", bodyType: "Van", location: "Dnipro, Ukraine", imageUrl: null, isNew: false, isPublished: true },
-  { id: 9015, make: "Audi", model: "A5", trimOrVariant: "Sportback", year: 2021, price: "33000.00", currency: "USD", mileage: 45000, fuelType: "Petrol", transmission: "Automatic", bodyType: "Coupe", location: "Kharkiv, Ukraine", imageUrl: null, isNew: false, isPublished: true },
+  { id: 9013, make: "Skoda", model: "Octavia", trimOrVariant: "Combi", year: 2020, price: "25000.00", currency: "EUR", mileage: 85000, fuelType: "Diesel", transmission: "Manual", bodyType: "Wagon", location: "Odesa, Ukraine", imageUrl: null, publicPhone: null, isNew: false, isPublished: true },
+  { id: 9014, make: "Renault", model: "Kangoo", trimOrVariant: "Life", year: 2018, price: "21000.00", currency: "USD", mileage: 105000, fuelType: "Diesel", transmission: "Manual", bodyType: "Van", location: "Dnipro, Ukraine", imageUrl: null, publicPhone: null, isNew: false, isPublished: true },
+  { id: 9015, make: "Audi", model: "A5", trimOrVariant: "Sportback", year: 2021, price: "33000.00", currency: "USD", mileage: 45000, fuelType: "Petrol", transmission: "Automatic", bodyType: "Coupe", location: "Kharkiv, Ukraine", imageUrl: null, publicPhone: null, isNew: false, isPublished: true },
   // No body type at all: present in every unfiltered result, absent from every body choice. It also
   // carries only the older single reference and no ordered photos - the shape of a row written before
-  // photos were a list of their own, or of a database rolled back below them.
-  { id: 9016, make: "Renault", model: "Megane", trimOrVariant: "GT", year: 2016, price: "19000.00", currency: "USD", mileage: 115000, fuelType: "Petrol", transmission: "Manual", bodyType: null, location: "Kyiv, Ukraine", imageUrl: "/images/vehicles/vw-tiguan.svg", isNew: false, isPublished: true },
+  // photos were a list of their own, or of a database rolled back below them. It is the published
+  // live-only row that offers a contact.
+  { id: 9016, make: "Renault", model: "Megane", trimOrVariant: "GT", year: 2016, price: "19000.00", currency: "USD", mileage: 115000, fuelType: "Petrol", transmission: "Manual", bodyType: null, location: "Kyiv, Ukraine", imageUrl: "/images/vehicles/vw-tiguan.svg", publicPhone: "+1 202 555 0116", isNew: false, isPublished: true },
   // Unpublished rows. 9017 would match the composed body/currency/price filter and its own make
   // and location would enter the option facets if publication filtering ever leaked; 9018 is the
   // only row holding GBP, so GBP must never appear in the currency facet, and it is the only row
   // whose body type no published row has, so that choice must narrow to an empty catalog. Both also
-  // carry ordered photos, so a leak would publish photos as well as the row.
-  { id: 9017, make: "Obscura Auto", model: "Phantom", trimOrVariant: "Touring", year: 2020, price: "30000.00", currency: "USD", mileage: 50000, fuelType: "Petrol", transmission: "Automatic", bodyType: "SUV", location: "Nowhere Vale", imageUrl: null, isNew: false, isPublished: false },
-  { id: 9018, make: "Bellmore", model: "Verano", trimOrVariant: "Luxe", year: 2019, price: "26000.00", currency: "GBP", mileage: 40000, fuelType: "Petrol", transmission: "Automatic", bodyType: "Pickup", location: "Phantom Bay", imageUrl: null, isNew: false, isPublished: false },
+  // carry ordered photos and a stored contact, so a leak would publish photos and a contact as well
+  // as the row.
+  { id: 9017, make: "Obscura Auto", model: "Phantom", trimOrVariant: "Touring", year: 2020, price: "30000.00", currency: "USD", mileage: 50000, fuelType: "Petrol", transmission: "Automatic", bodyType: "SUV", location: "Nowhere Vale", imageUrl: null, publicPhone: "+1 202 555 0117", isNew: false, isPublished: false },
+  { id: 9018, make: "Bellmore", model: "Verano", trimOrVariant: "Luxe", year: 2019, price: "26000.00", currency: "GBP", mileage: 40000, fuelType: "Petrol", transmission: "Automatic", bodyType: "Pickup", location: "Phantom Bay", imageUrl: null, publicPhone: "+1 202 555 0118", isNew: false, isPublished: false },
 ];
 
 // The photos each row carries, in the store's own terms: one row per photo, a 1-based position, and a
@@ -181,6 +200,73 @@ export const publishedRowsWithOnlyASingleton = (): LiveListingRow[] =>
 
 export const publishedRowsWithNoPicture = (): LiveListingRow[] =>
   byIdOrder(publishedRows()).filter(row => orderedPhotosOf(row.id).length === 0 && row.imageUrl === null);
+
+// The contact split the details screen has to honour: published rows that offer a contact, published
+// rows that offer none, and unpublished rows that store one no public reader may ever see.
+export const publishedRowsWithContact = (): LiveListingRow[] =>
+  byIdOrder(publishedRows()).filter(row => row.publicPhone !== null);
+
+export const publishedRowsWithoutContact = (): LiveListingRow[] =>
+  byIdOrder(publishedRows()).filter(row => row.publicPhone === null);
+
+export const unpublishedRowsWithContact = (): LiveListingRow[] =>
+  unpublishedRows().filter(row => row.publicPhone !== null);
+
+// Contact values that belong only to unpublished rows. They may not appear in any public response,
+// in any rendered page, or in any catalog payload.
+export const unpublishedContactValues = (): string[] =>
+  unpublishedRowsWithContact().map(row => row.publicPhone as string);
+
+// Every contact a public response must never carry: a card response reports no contact at all, and no
+// unpublished contact is public data in the first place.
+export const contactValuesThatMustStayOffCards = (): string[] =>
+  LIVE_CATALOG_ROWS.filter(row => row.publicPhone !== null).map(row => row.publicPhone as string);
+
+// Mirrors LacunaAuto.UI.Shared.Formatting.PhoneContactFormatter: a contact becomes a dialable address
+// only when it matches the accepted international pattern - a leading '+', a non-zero country code,
+// ASCII digits and readable separators only, and 8 to 15 digits in total. The digit floor is the
+// screen's own UI policy, not a standard. The separators the listing used are dropped, so the address
+// can hold nothing but the scheme and the digits. null means the screen offers nothing.
+export const telUriForContact = (storedPhone: string | null): string | null => {
+  if (storedPhone === null) {
+    return null;
+  }
+
+  const trimmed = storedPhone.trim();
+  if (trimmed.length === 0 || trimmed.length > 32 || trimmed[0] !== "+") {
+    return null;
+  }
+
+  let digits = "";
+  for (const character of trimmed.slice(1)) {
+    if (character >= "0" && character <= "9") {
+      if (digits.length === 0 && character === "0") {
+        return null;
+      }
+
+      if (digits.length === 15) {
+        return null;
+      }
+
+      digits += character;
+      continue;
+    }
+
+    if (character !== " " && character !== "-" && character !== "(" && character !== ")" && character !== ".") {
+      return null;
+    }
+  }
+
+  return digits.length < 8 ? null : `tel:+${digits}`;
+};
+
+// The published rows split by what their stored contact may become: a row whose contact matches the
+// accepted pattern, and a row whose contact is stored data that must never turn into a dial link.
+export const publishedRowsWithUsableContact = (): LiveListingRow[] =>
+  publishedRowsWithContact().filter(row => telUriForContact(row.publicPhone) !== null);
+
+export const publishedRowsWithUnusableContact = (): LiveListingRow[] =>
+  publishedRowsWithContact().filter(row => telUriForContact(row.publicPhone) === null);
 
 // Every body type the screen offers, in the order Enum.GetValues<BodyType>() renders them.
 export const BODY_TYPE_CHOICES = ["Sedan", "Hatchback", "Wagon", "SUV", "Coupe", "Van", "Pickup"];
@@ -393,5 +479,13 @@ export const liveCatalogSummary = (): Record<string, unknown> => {
     singletonOnlyRowIds: idsOf(publishedRowsWithOnlyASingleton()),
     noPictureRowIds: idsOf(publishedRowsWithNoPicture()),
     unpublishedPhotoUrls: unpublishedPhotoUrls(),
+    // The contact state the isolated database must hold, and the split every contact case reads.
+    contactRowCount: LIVE_CATALOG_ROWS.filter(row => row.publicPhone !== null).length,
+    publishedContactRowIds: idsOf(publishedRowsWithContact()),
+    publishedUsableContactRowIds: idsOf(publishedRowsWithUsableContact()),
+    publishedUnusableContactRowIds: idsOf(publishedRowsWithUnusableContact()),
+    publishedNoContactRowIds: idsOf(publishedRowsWithoutContact()),
+    unpublishedContactRowIds: idsOf(unpublishedRowsWithContact()),
+    unpublishedContactValues: unpublishedContactValues(),
   };
 };
