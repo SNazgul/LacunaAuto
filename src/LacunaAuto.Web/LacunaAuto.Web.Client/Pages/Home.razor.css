@@ -158,10 +158,64 @@
     aspect-ratio: 5 / 3;
 }
 
+/* The feed is a bounded preview, so the row under it names the whole catalog it left out and offers
+   one real link to it. It sits outside .listings-feed so it never joins the card grid. */
+.feed-more {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing-base);
+    padding: 0 var(--spacing-base) var(--spacing-lg);
+}
+
+.feed-more-summary {
+    color: var(--color-text-muted);
+    font-size: 14px;
+}
+
+.feed-more-link {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+    padding: var(--spacing-sm) var(--spacing-base);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-pill);
+    background-color: var(--color-background);
+    color: var(--color-text-primary);
+    font-size: 14px;
+    font-weight: 600;
+    text-decoration: none;
+    white-space: nowrap;
+    transition: background-color 0.2s, border-color 0.2s;
+}
+
+.feed-more-link:hover {
+    background-color: var(--color-background-soft);
+    border-color: var(--color-accent);
+    text-decoration: none;
+}
+
+.feed-more-link:focus {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+}
+
+.feed-more-icon {
+    width: 18px;
+    height: 18px;
+    stroke: currentColor;
+    fill: none;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
 @media (min-width: 600px) {
     .header-content,
     .categories,
-    .listings-feed {
+    .listings-feed,
+    .feed-more {
         width: min(calc(100% - (var(--spacing-base) * 2)), 1240px);
         margin: 0 auto;
         box-sizing: border-box;
@@ -178,6 +232,11 @@
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: var(--spacing-lg);
+        padding-left: 0;
+        padding-right: 0;
+    }
+
+    .feed-more {
         padding-left: 0;
         padding-right: 0;
     }

@@ -129,7 +129,7 @@ The fault injection lives only in `negative/`; normal runs are unaffected.
 ## Live catalog suite (`live/`)
 
 `npm run test:live` (that is `playwright test --config=live/live.config.ts`)
-runs 9 cases against the **real path**: Chromium -> `LacunaAuto.Web` proxy ->
+runs browser cases against the **real path**: Chromium -> `LacunaAuto.Web` proxy ->
 `LacunaAuto.Api` -> an **isolated PostgreSQL** database. It is separate from
 `specs/` on purpose: the mocked suite pins the Development seed (`8 results`)
 and must keep running without Docker, so the live cases never change what
@@ -199,13 +199,15 @@ fails, the teardown still runs, and the setup error and the cleanup result are
 reported together instead of the cleanup error replacing the reason the run
 refused.
 
-`live/live-catalog.ts` is the single source of both the data and the
-expectations: the 8 Development seed rows mirrored from
-`DevelopmentListingsSeeder.cs`, plus 18 live-only rows (16 published, ids
-9001-9016, and 2 unpublished, 9017-9018) written with explicit ids after the API
-applies its migrations. 24 published rows -> 3 pages of 8; 9017 would match the
-composed body/currency/price filter, and 9018 is the only GBP row and the only
-`Pickup` row, so `Pickup` must narrow to an empty published catalog.
+`live/live-catalog.ts` defines the isolated catalog and expected results. It
+combines eight Development rows with 132 live-only rows inserted after
+migrations. The result is 132 published listings and eight unpublished
+controls. The Home cases verify the first eight published cards, the actual
+paged request, and the localized link to Listings at 390 and 1440 px. The
+catalog guard verifies every published ID across pages. Browser cases follow
+the link to Listings, then check rows beyond the preview and the final page.
+The public unpaged route remains available and returns all 132 published
+cards in the fixture.
 
 Teardown stops only the processes this run started (verified: ports closed) and
 removes only the resources its ownership record proves it created, then re-reads

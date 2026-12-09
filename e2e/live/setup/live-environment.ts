@@ -33,19 +33,22 @@ import { describeOwnership, unownedResources, type ResourceOwnership } from "./r
 import {
   allImageRows,
   coverOf,
+  HOME_PREVIEW_PAGE_SIZE,
+  homePreviewRows,
   LIVE_CATALOG_ROWS,
   LIVE_FIXTURE_IMAGE_ROWS,
   LIVE_MAX_PAGE_SIZE,
   liveCatalogSummary,
   orderedPhotosOf,
+  publishedCatalogPages,
   publishedRows,
   publishedRowsWithNoPicture,
   publishedRowsWithOnlyASingleton,
   publishedRowsWithOrderedPhotos,
+  totalPages,
   unpublishedPhotoUrls,
   unpublishedRows,
   unpublishedRowsWithContact,
-  LIVE_PAGE_SIZE,
   LIVE_FIXTURE_ROWS,
   type ApiDetailsImage,
 } from "../live-catalog";
@@ -203,36 +206,77 @@ type ApiPage = {
   totalPages: number;
 };
 
-// The catalog guard. The API is asked for the whole published catalog through the Web proxy and
+// The catalog guard. The published catalog is read through the Web proxy page by page - the API
+// refuses a page size above its own maximum, so a catalog of this size needs several requests - and
 // every row is compared with the fixture: a shared Development database (which has only the eight
 // seed rows), a missing fixture row, or an unpublished row that leaked into the public contract all
 // fail here instead of quietly changing what the browser then sees.
 const verifyCatalogThroughTheWebProxy = async (): Promise<void> => {
   const expected = publishedRows();
-  if (expected.length > LIVE_MAX_PAGE_SIZE) {
-    throw new Error(
-      `The fixture has ${expected.length} published rows, above the API maximum page size of ` +
-      `${LIVE_MAX_PAGE_SIZE}, so the guard cannot read the whole published catalog in one request.`,
-    );
+  if (expected.length <= 100) {
+    throw new Error(`The bounded-feed fixture needs more than 100 published rows, but has ${expected.length}.`);
   }
 
-  const pageUrl = new URL("api/listings/page", liveWebOrigin());
-  pageUrl.searchParams.set("page", "1");
-  pageUrl.searchParams.set("pageSize", String(Math.max(LIVE_PAGE_SIZE, expected.length)));
-  const pageResponse = await httpGetJson<ApiPage>(pageUrl.toString());
-  if (pageResponse.status !== 200 || pageResponse.body === null) {
-    throw new Error(`The isolated catalog guard could not read ${pageUrl}: HTTP ${pageResponse.status}.`);
+  const pages = publishedCatalogPages(LIVE_MAX_PAGE_SIZE);
+  const actualIds: number[] = [];
+  const cards: ApiCard[] = [];
+  let reportedTotalCount = -1;
+
+  for (const [index, expectedPage] of pages.entries()) {
+    const pageNumber = index + 1;
+    const pageUrl = new URL("api/listings/page", liveWebOrigin());
+    pageUrl.searchParams.set("page", String(pageNumber));
+    pageUrl.searchParams.set("pageSize", String(LIVE_MAX_PAGE_SIZE));
+    const pageResponse = await httpGetJson<ApiPage>(pageUrl.toString());
+    if (pageResponse.status !== 200 || pageResponse.body === null) {
+      throw new Error(`The isolated catalog guard could not read ${pageUrl}: HTTP ${pageResponse.status}.`);
+    }
+
+    const body = pageResponse.body;
+    if (reportedTotalCount === -1) {
+      reportedTotalCount = body.totalCount;
+    } else if (body.totalCount !== reportedTotalCount) {
+      throw new Error(
+        `The published count changed between pages: page 1 reported ${reportedTotalCount} and page ` +
+        `${pageNumber} reported ${body.totalCount}.`,
+      );
+    }
+
+    if (body.page !== pageNumber || body.pageSize !== LIVE_MAX_PAGE_SIZE) {
+      throw new Error(
+        `Page ${pageNumber} reports page ${body.page} and pageSize ${body.pageSize}, ` +
+        `expected ${pageNumber} and ${LIVE_MAX_PAGE_SIZE}.`,
+      );
+    }
+
+    if (body.totalPages !== pages.length) {
+      throw new Error(
+        `Page ${pageNumber} reports ${body.totalPages} pages, expected ${pages.length} for ` +
+        `${expected.length} published rows at page size ${LIVE_MAX_PAGE_SIZE}.`,
+      );
+    }
+
+    const expectedPageIds = expectedPage.map(row => row.id);
+    const actualPageIds = body.items.map(card => card.id);
+    if (JSON.stringify(actualPageIds) !== JSON.stringify(expectedPageIds)) {
+      throw new Error(
+        `The published window on page ${pageNumber} does not match the fixture.\n` +
+        `  expected ids: ${expectedPageIds.join(", ")}\n` +
+        `  actual ids:   ${actualPageIds.join(", ")}`,
+      );
+    }
+
+    actualIds.push(...actualPageIds);
+    cards.push(...body.items);
   }
 
-  const body = pageResponse.body;
-  if (body.totalCount !== expected.length) {
+  if (reportedTotalCount !== expected.length) {
     throw new Error(
-      `The published count is ${body.totalCount}, expected ${expected.length}. The live suite needs its own ` +
+      `The published count is ${reportedTotalCount}, expected ${expected.length}. The live suite needs its own ` +
       "isolated database with the fixture rows written into it; it never runs against a shared database.",
     );
   }
 
-  const actualIds = body.items.map(card => card.id);
   const expectedIds = expected.map(row => row.id);
   if (JSON.stringify(actualIds) !== JSON.stringify(expectedIds)) {
     throw new Error(
@@ -240,12 +284,12 @@ const verifyCatalogThroughTheWebProxy = async (): Promise<void> => {
     );
   }
 
-  const leaked = body.items.filter(card => unpublishedRows().some(row => row.id === card.id));
+  const leaked = cards.filter(card => unpublishedRows().some(row => row.id === card.id));
   if (leaked.length > 0) {
     throw new Error(`Unpublished fixture rows reached the public API: ${leaked.map(row => row.id).join(", ")}.`);
   }
 
-  for (const card of body.items) {
+  for (const card of cards) {
     const row = LIVE_CATALOG_ROWS.find(candidate => candidate.id === card.id);
     if (row === undefined) {
       throw new Error(`The API returned listing ${card.id}, which is not part of the fixture catalog.`);
@@ -268,8 +312,9 @@ const verifyCatalogThroughTheWebProxy = async (): Promise<void> => {
     }
   }
 
-  verifyNoPrivatePhotosOnTheCards(body.items);
+  verifyNoPrivatePhotosOnTheCards(cards);
   await verifyOrderedPhotosOnTheDetailsRoute();
+  await verifyBoundedHomePreviewRoutes();
 
   const facetChecks: Array<{ name: string; url: string; expected: string[] }> = [
     { name: "makes", url: new URL("api/listings/makes", liveWebOrigin()).toString(), expected: publishedMakes() },
@@ -289,6 +334,81 @@ const verifyCatalogThroughTheWebProxy = async (): Promise<void> => {
       );
     }
   }
+};
+
+// The two catalog routes, read the way the two screens read them. Home asks for exactly one page of 8
+// and no filter at all, so the store must answer one bounded window plus the totals that describe the
+// catalog behind it. The unpaged route still exists and still answers with every published row - which
+// is exactly why Home no longer uses it, and why this guard reads it here instead of a screen doing it.
+const verifyBoundedHomePreviewRoutes = async (): Promise<void> => {
+  const published = publishedRows();
+  const preview = homePreviewRows();
+  const unpublishedIds = unpublishedRows().map(row => row.id);
+
+  const previewUrl = new URL("api/listings/page", liveWebOrigin());
+  previewUrl.searchParams.set("page", "1");
+  previewUrl.searchParams.set("pageSize", String(HOME_PREVIEW_PAGE_SIZE));
+  const previewResponse = await httpGetJson<ApiPage>(previewUrl.toString());
+  if (previewResponse.status !== 200 || previewResponse.body === null) {
+    throw new Error(
+      `The Home preview request could not be read through the Web proxy (${previewUrl}): ` +
+      `HTTP ${previewResponse.status}.`,
+    );
+  }
+
+  const previewBody = previewResponse.body;
+  const expectedPreviewIds = preview.map(row => row.id);
+  const actualPreviewIds = previewBody.items.map(card => card.id);
+  if (previewBody.items.length !== HOME_PREVIEW_PAGE_SIZE) {
+    throw new Error(
+      `page=1&pageSize=${HOME_PREVIEW_PAGE_SIZE} returned ${previewBody.items.length} cards, ` +
+      `expected ${HOME_PREVIEW_PAGE_SIZE}.`,
+    );
+  }
+
+  if (JSON.stringify(actualPreviewIds) !== JSON.stringify(expectedPreviewIds)) {
+    throw new Error(
+      `The first bounded page is not the catalog's first ${HOME_PREVIEW_PAGE_SIZE} published rows.\n` +
+      `  expected ids: ${expectedPreviewIds.join(", ")}\n` +
+      `  actual ids:   ${actualPreviewIds.join(", ")}`,
+    );
+  }
+
+  const leakedPreview = actualPreviewIds.filter(id => unpublishedIds.includes(id));
+  if (leakedPreview.length > 0) {
+    throw new Error(`The bounded first page contains unpublished rows: ${leakedPreview.join(", ")}.`);
+  }
+
+  const expectedPreviewPages = totalPages(published.length, HOME_PREVIEW_PAGE_SIZE);
+  if (previewBody.totalCount !== published.length || previewBody.totalPages !== expectedPreviewPages) {
+    throw new Error(
+      `The bounded first page reports ${previewBody.totalCount} rows over ${previewBody.totalPages} pages, ` +
+      `expected ${published.length} rows over ${expectedPreviewPages} pages.`,
+    );
+  }
+
+  const unpagedResponse = await httpGetJson<ApiCard[]>(new URL("api/listings", liveWebOrigin()).toString());
+  if (unpagedResponse.status !== 200 || unpagedResponse.body === null) {
+    throw new Error(
+      `The unpaged catalog route could not be read through the Web proxy: HTTP ${unpagedResponse.status}.`,
+    );
+  }
+
+  const unpagedIds = unpagedResponse.body.map(card => card.id);
+  const expectedIds = published.map(row => row.id);
+  if (JSON.stringify(unpagedIds) !== JSON.stringify(expectedIds)) {
+    throw new Error(
+      `The unpaged catalog route no longer answers with every published row.\n` +
+      `  expected ${expectedIds.length} ids: ${expectedIds.join(", ")}\n` +
+      `  actual   ${unpagedIds.length} ids: ${unpagedIds.join(", ")}`,
+    );
+  }
+
+  log(
+    `bounded feed routes verified: page=1&pageSize=${HOME_PREVIEW_PAGE_SIZE} answers ${previewBody.items.length} ` +
+    `of ${published.length} published rows (${actualPreviewIds[0]}..${actualPreviewIds.at(-1)}) over ` +
+    `${previewBody.totalPages} pages, while GET /api/listings still answers all ${unpagedIds.length} published rows`,
+  );
 };
 
 // A photo reference that belongs to an unpublished listing may not appear on a public card, not even

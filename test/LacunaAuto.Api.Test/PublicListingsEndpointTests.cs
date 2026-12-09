@@ -387,6 +387,131 @@ public sealed class PublicListingsEndpointTests
         Assert.Equal([13, 11], page.Items.Select(listing => listing.Id));
     }
 
+    // The Home feed asks for one small window of the whole published catalog, so the paged route has to
+    // answer that window together with the totals of a catalog no single request can carry. The catalog
+    // below is bigger than the largest page the route may serve, and the unpublished controls around it
+    // share its shape so a leak would land inside the ordering rather than at its edge.
+    [Fact]
+    public async Task GetListingsPage_ShouldAnswerOneHomeSizedWindowOfAPublishedCatalogLargerThanAnyPage()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+
+        await using var factory = new ListingsApiFactory();
+        await factory.SeedAsync(BoundedCatalogFixture(), cancellationToken);
+
+        using var client = factory.CreateClient();
+        using var firstPageResponse = await client.GetAsync("/api/listings/page?page=1&pageSize=8", cancellationToken);
+
+        Assert.Equal(HttpStatusCode.OK, firstPageResponse.StatusCode);
+        var firstPage = await firstPageResponse.Content.ReadFromJsonAsync<PublicListingsPageResponse>(cancellationToken);
+
+        Assert.NotNull(firstPage);
+        Assert.Equal(1, firstPage.Page);
+        Assert.Equal(8, firstPage.PageSize);
+        Assert.Equal(_boundedPublishedCount, firstPage.TotalCount);
+        Assert.Equal(17, firstPage.TotalPages);
+        Assert.Equal(8, firstPage.Items.Count);
+        Assert.Equal(Enumerable.Range(1, 8), firstPage.Items.Select(listing => listing.Id));
+
+        var walkedIds = new List<int>();
+        for (var pageNumber = 1; pageNumber <= firstPage.TotalPages; pageNumber++)
+        {
+            using var pageResponse = await client.GetAsync(
+                $"/api/listings/page?page={pageNumber}&pageSize=8", cancellationToken);
+
+            Assert.Equal(HttpStatusCode.OK, pageResponse.StatusCode);
+            var page = await pageResponse.Content.ReadFromJsonAsync<PublicListingsPageResponse>(cancellationToken);
+
+            Assert.NotNull(page);
+            Assert.Equal(pageNumber, page.Page);
+            Assert.Equal(8, page.PageSize);
+            Assert.Equal(_boundedPublishedCount, page.TotalCount);
+            Assert.Equal(17, page.TotalPages);
+            Assert.True(page.Items.Count <= 8, $"page {pageNumber} answered {page.Items.Count} rows");
+            Assert.DoesNotContain(page.Items, listing => listing.Id > _boundedPublishedCount);
+            walkedIds.AddRange(page.Items.Select(listing => listing.Id));
+        }
+
+        // Walking every window reaches each published row exactly once and never an unpublished one.
+        Assert.Equal(Enumerable.Range(1, _boundedPublishedCount), walkedIds);
+
+        using var beyondLastResponse = await client.GetAsync("/api/listings/page?page=18&pageSize=8", cancellationToken);
+        Assert.Equal(HttpStatusCode.OK, beyondLastResponse.StatusCode);
+        var beyondLastPage = await beyondLastResponse.Content.ReadFromJsonAsync<PublicListingsPageResponse>(cancellationToken);
+
+        Assert.NotNull(beyondLastPage);
+        Assert.Empty(beyondLastPage.Items);
+        Assert.Equal(_boundedPublishedCount, beyondLastPage.TotalCount);
+        Assert.Equal(17, beyondLastPage.TotalPages);
+    }
+
+    // The same window has to come back every time the same request is made, and ties must keep one order
+    // while a caller walks page after page. Every price and mileage value in the fixture is shared by more
+    // listings than one page holds, so each tie group is split across page boundaries in both directions.
+    [Theory]
+    [InlineData("sort=mileage-asc", false, false)]
+    [InlineData("sort=mileage-desc", false, true)]
+    [InlineData("currency=USD&sort=price-asc", true, false)]
+    [InlineData("currency=USD&sort=price-desc", true, true)]
+    public async Task GetListingsPage_ShouldKeepTiedRowsInIdOrderAcrossEveryPageOfALargeCatalog(
+        string query,
+        bool orderByPrice,
+        bool descending)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var fixture = BoundedCatalogFixture();
+        var published = fixture.Where(listing => listing.IsPublished).ToList();
+
+        // A tie group wider than one page is what makes the ordering claim worth testing at all.
+        Assert.Contains(published, listing => published.Count(other => orderByPrice
+            ? other.Price == listing.Price
+            : other.Mileage == listing.Mileage) > 8);
+
+        await using var factory = new ListingsApiFactory();
+        await factory.SeedAsync(fixture, cancellationToken);
+
+        using var client = factory.CreateClient();
+        Func<VehicleListing, decimal> sortKey = listing => orderByPrice ? listing.Price : listing.Mileage;
+        var orderedPublished = descending
+            ? published.OrderByDescending(sortKey)
+            : published.OrderBy(sortKey);
+        var expectedIds = orderedPublished
+            .ThenBy(listing => listing.Id)
+            .Select(listing => listing.Id)
+            .ToList();
+
+        var walkedIds = await ReadAllPageIdsAsync(client, query, pageSize: 8, cancellationToken);
+
+        // The price direction flips, the mileage direction flips, the ID tie breaker does not.
+        Assert.Equal(expectedIds, walkedIds);
+        Assert.Equal(_boundedPublishedCount, walkedIds.Distinct().Count());
+        Assert.DoesNotContain(walkedIds, id => id > _boundedPublishedCount);
+
+        // Asking for the same window again answers the same rows in the same order.
+        Assert.Equal(walkedIds, await ReadAllPageIdsAsync(client, query, pageSize: 8, cancellationToken));
+    }
+
+    // The public unpaged catalog route keeps its contract: every published row in ID order, no page
+    // parameters, and no unpublished row - on the same oversized catalog the bounded feed reads.
+    [Fact]
+    public async Task GetListings_ShouldStillAnswerEveryPublishedRowOfACatalogLargerThanAnyPage()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+
+        await using var factory = new ListingsApiFactory();
+        await factory.SeedAsync(BoundedCatalogFixture(), cancellationToken);
+
+        using var client = factory.CreateClient();
+        using var response = await client.GetAsync("/api/listings", cancellationToken);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var listings = await response.Content.ReadFromJsonAsync<List<PublicListingCardResponse>>(cancellationToken);
+
+        Assert.NotNull(listings);
+        Assert.Equal(_boundedPublishedCount, listings.Count);
+        Assert.Equal(Enumerable.Range(1, _boundedPublishedCount), listings.Select(listing => listing.Id));
+    }
+
     [Fact]
     public async Task GetListingsPage_ShouldApplyModelFilterWhenMakeIsProvided()
     {
@@ -3293,6 +3418,62 @@ public sealed class PublicListingsEndpointTests
             CreateListing(8, true, "Volkswagen", "Tiguan", year: 2022, price: 24000m, originalCurrencyCode: "EUR", mileage: 18000, fuelType: FuelType.Diesel, transmissionType: TransmissionType.Automatic, bodyType: BodyType.SUV, location: "Kharkiv, Ukraine"),
             CreateListing(9, false, "Lada", "Vesta", year: 2023, price: 22000m, originalCurrencyCode: "USD", mileage: 7000, fuelType: FuelType.Petrol, transmissionType: TransmissionType.Manual, bodyType: BodyType.Sedan, location: "Kyiv, Ukraine")
         ];
+    }
+
+    // A published catalog wider than the largest page any single request may carry (132 rows against a
+    // 24-row maximum) with unpublished controls in the same shape. Price and mileage repeat on purpose:
+    // each value is shared by more listings than one page holds, so every tie straddles a page boundary.
+    private const int _boundedPublishedCount = 132;
+
+    private static List<VehicleListing> BoundedCatalogFixture()
+    {
+        var listings = new List<VehicleListing>();
+
+        for (var id = 1; id <= _boundedPublishedCount + 8; id++)
+        {
+            listings.Add(CreateListing(
+                id: id,
+                isPublished: id <= _boundedPublishedCount,
+                make: id % 2 == 0 ? "Bulk Motors" : "BULK MOTORS",
+                model: $"Model {id}",
+                year: 2015 + (id % 5),
+                price: 1000m + (id % 11) * 100m,
+                originalCurrencyCode: "USD",
+                mileage: (id % 7) * 1000));
+        }
+
+        return listings;
+    }
+
+    // Walks every page the route reports for one query so a case can compare the whole ordering the
+    // windows add up to, and not only the first window.
+    private static async Task<List<int>> ReadAllPageIdsAsync(
+        HttpClient client,
+        string query,
+        int pageSize,
+        CancellationToken cancellationToken)
+    {
+        var ids = new List<int>();
+        var totalPages = 1;
+
+        for (var pageNumber = 1; pageNumber <= totalPages; pageNumber++)
+        {
+            using var pageResponse = await client.GetAsync(
+                $"/api/listings/page?page={pageNumber}&pageSize={pageSize}&{query}", cancellationToken);
+
+            Assert.Equal(HttpStatusCode.OK, pageResponse.StatusCode);
+            var page = await pageResponse.Content.ReadFromJsonAsync<PublicListingsPageResponse>(cancellationToken);
+
+            Assert.NotNull(page);
+            Assert.Equal(pageNumber, page.Page);
+            Assert.Equal(pageSize, page.PageSize);
+            Assert.Equal(_boundedPublishedCount, page.TotalCount);
+            Assert.True(page.Items.Count <= pageSize, $"page {pageNumber} answered {page.Items.Count} rows");
+            ids.AddRange(page.Items.Select(listing => listing.Id));
+            totalPages = page.TotalPages;
+        }
+
+        return ids;
     }
 
     // One published catalog shared by the price-ordering cases: 3 and 6 tie on 30000.00 USD, 4 and 9

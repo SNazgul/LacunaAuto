@@ -432,4 +432,10 @@
   <data name="NoListingPhotos" xml:space="preserve">
     <value>Для цього оголошення немає фото</value>
   </data>
+  <data name="HomePreviewSummary" xml:space="preserve">
+    <value>Показано {0} з {1} оголошень</value>
+  </data>
+  <data name="SeeAllListings" xml:space="preserve">
+    <value>Дивитися всі оголошення</value>
+  </data>
 </root>

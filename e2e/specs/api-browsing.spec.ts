@@ -21,7 +21,9 @@ const paged = (items: unknown[], page = 1, pageSize = 8, totalCount = items.leng
 for (const path of ["/", "/listings"]) {
   test(`${path} renders the API payload and opens its real ID`, async ({ page }) => {
     if (path === "/") {
-      await page.route("**/api/listings", route => route.fulfill({ json: [listing] }));
+      // Home reads the same paged route Listings uses: it asks for one window instead of the whole
+      // catalog, so its mock answers the paged envelope.
+      await page.route("**/api/listings/page*", route => route.fulfill({ json: paged([listing]) }));
     } else {
       await page.route("**/api/listings/makes", route => route.fulfill({ json: ["API Motors"] }));
       await page.route("**/api/listings/locations", route => route.fulfill({ json: [listing.location] }));
@@ -50,9 +52,9 @@ for (const path of ["/", "/listings"]) {
     let release!: () => void;
     const gate = new Promise<void>(resolve => { release = resolve; });
     if (path === "/") {
-      await page.route("**/api/listings", async route => {
+      await page.route("**/api/listings/page*", async route => {
         await gate;
-        await route.fulfill({ json: [] });
+        await route.fulfill({ json: paged([]) });
       });
     } else {
       await page.route("**/api/listings/makes", route => route.fulfill({ json: [] }));
@@ -79,9 +81,9 @@ for (const path of ["/", "/listings"]) {
   test(`${path} retries a failed API request without seed fallback`, async ({ page }) => {
     let attempts = 0;
     if (path === "/") {
-      await page.route("**/api/listings", route => {
+      await page.route("**/api/listings/page*", route => {
         attempts++;
-        return route.fulfill(attempts === 1 ? { status: 503, json: {} } : { json: [listing] });
+        return route.fulfill(attempts === 1 ? { status: 503, json: {} } : { json: paged([listing]) });
       });
     } else {
       await page.route("**/api/listings/makes", route => route.fulfill({ json: ["API Motors"] }));
@@ -102,7 +104,7 @@ for (const path of ["/", "/listings"]) {
 
   test(`${path} treats a malformed API payload as an error`, async ({ page }) => {
     if (path === "/") {
-      await page.route("**/api/listings", route => route.fulfill({ json: null }));
+      await page.route("**/api/listings/page*", route => route.fulfill({ json: null }));
     } else {
       await page.route("**/api/listings/makes", route => route.fulfill({ json: ["API Motors"] }));
       await page.route("**/api/listings/locations", route => route.fulfill({ json: [listing.location] }));

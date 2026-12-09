@@ -57,14 +57,39 @@
         {
             @foreach (var listing in _listings)
             {
-                <VehicleListingCard @key="listing.Id" Model="listing" OnClick="() => NavigateToDetails(listing.Id)" />
+                <VehicleListingCard @key="listing.Id"
+                                    Model="listing"
+                                    CardElementId="@($"listing-card-{listing.Id}")"
+                                    OnClick="() => NavigateToDetails(listing.Id)" />
             }
         }
     </div>
+
+    @if (!_isLoading && !_hasError && _listings.Count > 0)
+    {
+        @* The feed is a preview, so the screen says what it left out and offers one real link to the
+           whole catalog. The link is an ordinary anchor: Tab reaches it and Enter follows it. *@
+        <div class="feed-more">
+            <span class="feed-more-summary">@Localizer["HomePreviewSummary", _listings.Count, _totalCount]</span>
+            <a class="feed-more-link" href="/listings">
+                <span class="feed-more-label">@Localizer["SeeAllListings"]</span>
+                <svg class="feed-more-icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M5 12h13" />
+                    <path d="M13 6l6 6-6 6" />
+                </svg>
+            </a>
+        </div>
+    }
 </div>
 
 @code {
+    // Home is a preview of the published catalog, not the catalog itself: it asks the same paged
+    // route Listings uses for its first page, in the store's own default order, and never reads the
+    // whole published catalog.
+    private const int _previewPageSize = 8;
+
     private IReadOnlyList<VehicleListingCardModel> _listings = Array.Empty<VehicleListingCardModel>();
+    private int _totalCount;
 
     private readonly CancellationTokenSource _lifetime = new();
     private bool _isLoading = true;
@@ -77,9 +102,19 @@
         _isLoading = true;
         _hasError = false;
         _listings = Array.Empty<VehicleListingCardModel>();
+        _totalCount = 0;
         try
         {
-            _listings = await BrowsingApi.GetListingsAsync(_lifetime.Token);
+            var listingsPage = await BrowsingApi.GetListingsPageAsync(
+                make: null,
+                model: null,
+                sort: null,
+                page: 1,
+                pageSize: _previewPageSize,
+                cancellationToken: _lifetime.Token);
+
+            _listings = listingsPage.Items;
+            _totalCount = listingsPage.TotalCount;
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
         {
