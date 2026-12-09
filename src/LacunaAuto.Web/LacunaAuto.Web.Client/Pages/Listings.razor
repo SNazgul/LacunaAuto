@@ -98,6 +98,7 @@
                aria-modal="@(_isFilterPanelOpen ? "true" : null)"
                aria-labelledby="listings-filter-panel-title"
                tabindex="-1"
+               @ref="_filterPanelElement"
                @onkeydown="OnFilterPanelKeyDownAsync">
             <div class="filter-panel-header">
                 <h2 class="filter-panel-title" id="listings-filter-panel-title">@Localizer["Filters"]</h2>
@@ -697,12 +698,17 @@
     private bool _isFilterPanelOpen;
     private bool _filterPanelOpenPending;
     private bool _filterPanelClosedPending;
+    // The home filter control hands this screen one entry request, and it is taken once, before the
+    // first render. The request names no filter and changes no request: it only says that this
+    // arrival is meant to land on the filters, which the screen resolves into its own layout.
+    private bool _filtersEntryRequested;
     private bool _controlConsumedEscape;
     private DotNetObjectReference<Listings>? _filterPanelInterop;
     private string? _pendingMakeOptionScrollId;
     private string? _pendingModelOptionScrollId;
     private string? _pendingLocationOptionScrollId;
     private ElementReference _resultsHeading;
+    private ElementReference _filterPanelElement;
 
     // The applied state travels in the URL. A URL that already spells the applied state exactly is
     // a history entry the visitor really reached, so the next change becomes its own entry; a URL
@@ -730,6 +736,18 @@
         ApplyAppliedQuery(appliedQuery);
         MarkListingsUrlNormalization();
         _returnToListingId = BrowseState.TakeReturnListingId(CurrentListingsUrl());
+        // Taken with the rest of the entry state and before the first request: an entry that lands on
+        // the filters reads the applied state the URL carries first, so arriving from the home filter
+        // control never discards or narrows a filter the link already names.
+        _filtersEntryRequested = BrowseState.TakeFiltersEntry();
+
+        // An arrival the visitor asked for at the home filter control is not the details return path.
+        // A remembered card left behind by a trip through the home screen is consumed rather than
+        // restored, so the entry lands on the filters the visitor asked for instead of on a card.
+        if (_filtersEntryRequested)
+        {
+            _returnToListingId = null;
+        }
 
         if (HasSelectedMake())
         {
@@ -815,6 +833,27 @@
                 "lacunaListings.closeListingsFilterPanel",
                 _filterPanelSelector,
                 _filterTriggerSelector);
+        }
+
+        // The home filter control asked this arrival to land on the filters, and only the real viewport
+        // can say which layout that means - so it is asked here, after the panel exists on screen and
+        // after the modal contract is installed.
+        if (_filtersEntryRequested)
+        {
+            _filtersEntryRequested = false;
+            var filtersAreThePersistentSidebar = await JsRuntime.InvokeAsync<bool>(
+                "lacunaListings.matchesListingsWideLayout",
+                _wideLayoutMediaQuery);
+
+            if (filtersAreThePersistentSidebar)
+            {
+                await _filterPanelElement.FocusAsync(preventScroll: true);
+            }
+            else
+            {
+                await OpenFilterPanelAsync();
+                StateHasChanged();
+            }
         }
 
         if (_pendingMakeOptionScrollId is not null)
@@ -1261,6 +1300,7 @@
     private void SyncListingsUrl()
     {
         var appliedUrl = CurrentAppliedQuery().BuildUrl();
+        BrowseState.RememberAppliedListingsUrl(appliedUrl);
         if (string.Equals(appliedUrl, CurrentListingsUrl(), StringComparison.Ordinal))
         {
             // The address bar already describes this request, so nothing is written and the next

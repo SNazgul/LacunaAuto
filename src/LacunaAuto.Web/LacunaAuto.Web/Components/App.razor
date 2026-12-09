@@ -297,6 +297,14 @@
                 }
             };
 
+            // The screen owns the open/closed state, but only the browser knows which layout the panel
+            // is really rendered in.
+            window.lacunaListings.matchesListingsWideLayout = function (mediaQuery)
+            {
+                const query = typeof mediaQuery === "string" ? mediaQuery : wideMediaQuery;
+                return typeof query === "string" && window.matchMedia(query).matches;
+            };
+
             window.lacunaListings.setupListingsFilterPanel = function (ref, panel, trigger, mediaQuery)
             {
                 panelSelector = panel;

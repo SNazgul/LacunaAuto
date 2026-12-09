@@ -1133,6 +1133,14 @@
         background-color: var(--color-background);
     }
 
+    /* Below the breakpoint the panel fills the viewport, so a ring on it would mark the whole screen.
+       As the persistent sidebar it is one region among several and can be the destination a visitor
+       arrives at, so the focused sidebar has to be visibly the focused one. */
+    .filter-panel:focus {
+        outline: 2px solid var(--color-accent);
+        outline-offset: 2px;
+    }
+
     .filter-panel-header {
         position: static;
         margin: 0;
