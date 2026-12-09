@@ -181,6 +181,9 @@ Home/feed top area contains:
 
 Search and filter must be easy to reach with one hand.
 
+Home offers a localized Search link and an adjacent Filters button. The button restores the last
+applied Listings URL from the current app session. Home displays the unfiltered feed.
+
 ### 4.2 Primary Search
 
 The primary search should be more discoverable than a standalone search icon.
@@ -193,6 +196,8 @@ Preferred mobile form:
 - filter button may show a badge with the number of active filters.
 
 Search may initially navigate to the listings/search screen rather than providing full instant search.
+
+On Home, a pill-shaped link labeled `Search` opens `/listings` with Enter. The Listings page provides the keyword field.
 
 ### 4.3 Quick Category Chips
 
@@ -442,6 +447,10 @@ everything outside it becomes inert to pointer and keyboard input, and closing i
 backdrop click, Escape, or the primary action — returns focus to the trigger. Crossing the
 breakpoint converts the same element between this modal and the persistent desktop sidebar without
 duplicating a control, without an extra listings request, and without stranding focus.
+
+Home Filters opens this dialog at the last applied Listings URL in the current app session.
+At desktop widths it focuses the named sidebar. A fresh session starts from the plain `/listings`
+route. See [ListingsPage.md](../Screens/ListingsPage.md).
 
 ### 7.2 Initial Filter Set
 

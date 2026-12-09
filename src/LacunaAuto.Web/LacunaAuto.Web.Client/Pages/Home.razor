@@ -2,6 +2,7 @@
 @using LacunaAuto.UI.Shared.Components
 @implements IDisposable
 @inject ListingsClient BrowsingApi
+@inject ListingsBrowseState BrowseState
 @using Microsoft.Extensions.Localization
 @inject IStringLocalizer<LacunaAuto.UI.Shared.Resources.SharedResources> Localizer
 @inject NavigationManager Navigation
@@ -12,14 +13,14 @@
     <header class="page-header">
         <div class="header-content">
             <h1 class="wordmark">Lacuna</h1>
-            <div class="search-bar" @onclick="NavigateToListings">
+            <a class="search-bar" href="/listings" aria-label="@Localizer["Search"]">
                 <svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true">
                     <circle cx="10.5" cy="10.5" r="5.5" />
                     <path d="M15.5 15.5L20 20" />
                 </svg>
                 <span class="search-placeholder">@Localizer["Search"]</span>
-            </div>
-            <button class="filter-button" type="button" aria-label="@Localizer["Filter"]" disabled>
+            </a>
+            <button class="filter-button" type="button" aria-label="@Localizer["Filter"]" @onclick="OpenListingsFilters">
                 <svg viewBox="0 0 24 24" aria-hidden="true">
                     <path d="M4 7h16M7 12h10M10 17h4" />
                     <circle cx="8" cy="7" r="1.5" />
@@ -99,9 +100,11 @@
         _lifetime.Dispose();
     }
 
-    private void NavigateToListings()
+    private void OpenListingsFilters()
     {
-        Navigation.NavigateTo("/listings");
+        // Home holds no filter of its own; the applied state it re-enters belongs to the listings screen.
+        BrowseState.RequestFiltersEntry();
+        Navigation.NavigateTo(BrowseState.AppliedListingsUrl);
     }
 
     private void NavigateToDetails(int id)

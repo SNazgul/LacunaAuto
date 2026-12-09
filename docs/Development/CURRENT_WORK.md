@@ -18,6 +18,7 @@ Continue milestone 2 browsing with shareable Listings state for published listin
 - [x] Add automated live browser regressions for body type, source-currency price bounds, and composed browse-state return through Web, API, and an isolated PostgreSQL database.
 - [x] Add source-currency price ordering to published Listings pages, with API validation, URL recovery, localized conditional choices, and automated live browser coverage.
 - [x] Store each published listing's photos as ordered external references, expose them on details, use the first one as the card cover, and present them as an accessible localized gallery on Listing Details with fallbacks for a single photo, no photo, and a failed request.
+- [x] Support keyboard navigation from Home Search and restore applied Listings filters from Home Filters in the current app session.
 
 Keep the next change as a small end-to-end slice. Authentication, listing management, photo upload/storage, chat, and Hybrid work remain separate.
 
@@ -26,6 +27,11 @@ Keep the next change as a small end-to-end slice. Authentication, listing manage
 Continue from the verified published browsing slice. Keep prices in each listing's original currency until real conversion is implemented.
 
 ## Recently Completed
+
+- Task 33 Home Search and Filters verified locally on 2026-12-09.
+  - Home Search is a keyboard-operable link to `/listings`. Home Filters restores the last applied Listings URL in the current app session. It opens the existing dialog below 1024 px and focuses the sidebar on desktop. Closing the mobile dialog returns focus to the Listings trigger.
+  - Chromium verified EN/UK/RU, keyboard activation, focus and dismissal, history restoration, and retained and cleared filters at 390, 768, and 1440 px through Web, API, and isolated PostgreSQL. A separate probe confirmed that the first request after Home Filters re-entry kept two applied filters and the recovered results page.
+  - Windows solution restore and build passed, with 532/532 tests. Fixture ownership checks passed 9/9 and the live suite passed 52/52. Run `live_20261209032347_p01mle` verified cleanup of both hosts, their ports, and its PostgreSQL container and volume. See [Listings](../Product/Screens/ListingsPage.md).
 
 - Task 31 public contact verified locally on 2026-12-09.
   - A nullable listing-owned phone is available on anonymous published Details through the API and Web proxy. Listings without a stored phone keep their existing response shape. Catalog payloads omit the field. An unpublished listing with a stored phone returns 404.
