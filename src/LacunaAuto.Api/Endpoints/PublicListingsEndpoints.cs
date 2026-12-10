@@ -461,14 +461,25 @@ public static class PublicListingsEndpoints
         }
 
         var offset = (int)(((long)normalizedPage - 1L) * normalizedPageSize);
-        // Every card field, its cover included, comes back in one read of the page's own window: the
-        // store picks each listing's first ordered reference, so a page never loads all the photos of
-        // every card it shows.
+        // The page window is closed over the listing keys first, so the store resolves a cover only for
+        // the listings this page actually shows. Without the key window the cover read runs once per row
+        // the sort walked past on its way to the window - a deep page asked for eight cards and the
+        // store paid for ten thousand cover lookups.
+        var pageListingIdsQuery = ApplySort(filteredListingsQuery, normalizedSort)
+            .Skip(offset)
+            .Take(normalizedPageSize)
+            .Select(listing => listing.Id);
+
+        // Every card field, its cover included, still comes back in one read of the page's own window:
+        // the filters and the published-only predicate stay on the outer read, and the same sort
+        // expression is reapplied there, so the window is only ever a narrowing of the page - never the
+        // only thing keeping an unpublished listing out, and never the only thing giving the page its
+        // order.
         var pageItems = await SelectPublicListingProjection(
                 dbContext,
-                ApplySort(filteredListingsQuery, normalizedSort)
-                    .Skip(offset)
-                    .Take(normalizedPageSize),
+                ApplySort(
+                    filteredListingsQuery.Where(listing => pageListingIdsQuery.Contains(listing.Id)),
+                    normalizedSort),
                 detailsOnly: false)
             .ToListAsync(cancellationToken);
 

@@ -18,12 +18,14 @@ import {
   PRICE_ORDER_FILTER,
   byIdOrder,
   composedFilterUrl,
+  coverOf,
   expectedCurrencyOptions,
   expectedLocationOptions,
   expectedMakeOptions,
   filterPublished,
   findRow,
   idsOf,
+  inSortOrder,
   liveCatalogSummary,
   pageSlice,
   priceOrderUrl,
@@ -1160,4 +1162,286 @@ test.describe("Live price ordering contract", () => {
     expect(pricesIn(unsortedUsd).sort((left, right) => left - right), "ordering reorders rows without touching amounts")
       .toEqual(pricesIn(usdAscending));
   });
+});
+
+// ---------------------------------------------------------------------------------------------
+// Case 8: one page is its own window over the filtered, sorted catalog
+// ---------------------------------------------------------------------------------------------
+
+// The paged route closes a page over the listing ids the filters and the sort kept, then reads the cards
+// for exactly those ids in one statement. Three things must stay exactly as they were when it does, and
+// each is something a page would otherwise get wrong:
+// - the published-only predicate and every filter sit inside the window, so a page can never be filled
+//   with rows the request was not allowed to see. The fixture places unpublished rows exactly where a
+//   careless window would reach them: 9017 and 9018 sit directly behind the published rows the default
+//   order page 3 reads, 9209-9214 directly behind the last page, and 9017 and 9211 match the composed
+//   filter outright.
+// - the same sort direction with its ID-ascending tie-breaker is reapplied to the card read, so a tie
+//   group cut by a window boundary keeps both halves in the right order and the page is not silently
+//   reordered by ID.
+// - every card still carries its own cover out of the same single read: its first ordered photo, or the
+//   older single reference when it has no ordered photos, or nothing at all when it has neither.
+test.describe("Live paged window", () => {
+  type PagedCard = {
+    id: number;
+    make: string;
+    model: string;
+    trimOrVariant: string | null;
+    year: number;
+    price: number;
+    originalCurrencyCode: string;
+    mileage: number;
+    fuelType: string | null;
+    transmission: string | null;
+    bodyType: string | null;
+    location: string | null;
+    imageUrl: string | null;
+    isNew: boolean;
+  };
+
+  type PagedWindow = {
+    items: PagedCard[];
+    page: number;
+    pageSize: number;
+    totalCount: number;
+    totalPages: number;
+  };
+
+  test("a later page answers with exactly its own rows, order, covers, and totals", async ({ request }) => {
+    test.setTimeout(240_000);
+
+    const unpublishedRowIds = idsOf(unpublishedRows());
+
+    // Read a window through the same Web host the browser uses, so this is the public route rather than
+    // a second query path.
+    const readWindow = async (filterQuery: string, pageNumber: number, pageSize: number): Promise<PagedWindow> => {
+      const params = new URLSearchParams(filterQuery);
+      params.set("page", String(pageNumber));
+      params.set("pageSize", String(pageSize));
+      const response = await request.get(absoluteLiveUrl(`/api/listings/page?${params.toString()}`));
+      expect(response.status(), `the paged route answers page ${pageNumber} of '${filterQuery}' through the Web host`)
+        .toBe(200);
+
+      const window: PagedWindow = await response.json();
+      expect(window.page, `page ${pageNumber} reports the page it answered`).toBe(pageNumber);
+      expect(window.pageSize, `page ${pageNumber} reports the requested page size`).toBe(pageSize);
+      return window;
+    };
+
+    const idsIn = (window: PagedWindow): number[] => window.items.map(item => item.id);
+    const coversIn = (window: PagedWindow): (string | null)[] => window.items.map(item => item.imageUrl);
+
+    // A card is the row it came from, cover included: the first ordered photo when the listing has
+    // ordered photos, the older single reference when it has none, and nothing when it has neither.
+    const expectCardMatchesRow = (item: PagedCard, message: string): void => {
+      const row = findRow(item.id);
+      expect(
+        {
+          make: item.make,
+          model: item.model,
+          trimOrVariant: item.trimOrVariant,
+          year: item.year,
+          price: item.price,
+          originalCurrencyCode: item.originalCurrencyCode,
+          mileage: item.mileage,
+          fuelType: item.fuelType,
+          transmission: item.transmission,
+          bodyType: item.bodyType,
+          location: item.location,
+          imageUrl: item.imageUrl,
+          isNew: item.isNew,
+        },
+        message,
+      ).toEqual({
+        make: row.make,
+        model: row.model,
+        trimOrVariant: row.trimOrVariant,
+        year: row.year,
+        price: Number(row.price),
+        originalCurrencyCode: row.currency,
+        mileage: row.mileage,
+        fuelType: row.fuelType,
+        transmission: row.transmission,
+        bodyType: row.bodyType,
+        location: row.location,
+        imageUrl: coverOf(row),
+        isNew: row.isNew,
+      });
+    };
+
+    const expectWholeWindow = (
+      window: PagedWindow,
+      rows: LiveListingRow[],
+      pageNumber: number,
+      pageCount: number,
+      message: string,
+    ): void => {
+      expect(window.totalCount, `${message}: the total covers the whole filter, not the window`)
+        .toBe(rows.length);
+      expect(window.totalPages, `${message}: the page count covers the whole filter`).toBe(pageCount);
+      expect(idsIn(window), `${message}: ${idsOf(pageSlice(rows, pageNumber, window.pageSize)).length} ids in order`)
+        .toEqual(idsOf(pageSlice(rows, pageNumber, window.pageSize)));
+      expect(coversIn(window), `${message}: each card reports its own cover`)
+        .toEqual(pageSlice(rows, pageNumber, window.pageSize).map(row => coverOf(row)));
+      expect(
+        idsIn(window).filter(id => unpublishedRowIds.includes(id)),
+        `${message}: no unpublished row enters the window`,
+      ).toEqual([]);
+      window.items.forEach(item => expectCardMatchesRow(item, `${message}: card ${item.id} is its own row`));
+    };
+
+    // 1. The default ordering, later pages, no filter at all. Page 3 is where a window built over every
+    //    row would look identical while the card read would still have to pick the singleton-only row
+    //    9016 out of the eight. Page 17 is the last page of the published catalog: a window that ignored
+    //    publication would read 9203-9206 here instead of 9205-9208, and the six unpublished controls
+    //    9209-9214 sit immediately after the last published row.
+    const publishedById = byIdOrder(publishedRows());
+    const defaultPageCount = totalPages(publishedById.length);
+    for (const pageNumber of [3, defaultPageCount]) {
+      const answered = await readWindow("", pageNumber, LIVE_PAGE_SIZE);
+      expectWholeWindow(answered, publishedById, pageNumber, defaultPageCount, `default order page ${pageNumber}`);
+    }
+
+    const singletonOnlyWindow = pageSlice(publishedById, 3);
+    expect(singletonOnlyWindow.map(row => row.id), "the default order page 3 reaches the singleton-only row")
+      .toContain(9016);
+    expect(
+      pageSlice(publishedById, defaultPageCount).map(row => row.id),
+      "the last published page ends at the row before the unpublished controls",
+    ).toEqual([9205, 9206, 9207, 9208]);
+
+    // 2. The composed filter the screen applies through its own controls, on a later page. Its four
+    //    year-2023 rows tie (6, 8, 9008, 9009) and the tie group is cut exactly in half by the window
+    //    boundary: the head closes the first window, the tail opens the second, and both halves stay ID
+    //    ascending. 9017 and 9211 match every predicate of this filter and must stay out of both halves.
+    const composedOrder = filterPublished({ ...COMPOSED_FILTER });
+    const composedQuery = new URL(absoluteLiveUrl(composedFilterUrl())).searchParams.toString();
+    const composedPageCount = totalPages(composedOrder.length);
+    expect(composedPageCount, "the composed filter spans more than one window").toBeGreaterThan(1);
+
+    const composedWindows: PagedWindow[] = [];
+    for (let pageNumber = 1; pageNumber <= composedPageCount; pageNumber += 1) {
+      const answered = await readWindow(composedQuery, pageNumber, LIVE_PAGE_SIZE);
+      expectWholeWindow(answered, composedOrder, pageNumber, composedPageCount, `composed filter page ${pageNumber}`);
+      composedWindows.push(answered);
+    }
+
+    const tiedYearRows = composedOrder.filter(
+      row => row.year === composedOrder[composedOrder.length - 1].year);
+    const tiedYearIds = idsOf(tiedYearRows);
+    expect(tiedYearIds.length, "the composed filter ends on a group of rows that tie on the sorted field")
+      .toBeGreaterThan(1);
+    expect(tiedYearIds, "the tie group is ID ascending").toEqual([...tiedYearIds].sort((left, right) => left - right));
+
+    const composedFirstIds = idsIn(composedWindows[0]);
+    const composedSecondIds = idsIn(composedWindows[1]);
+    const tiedHead = tiedYearIds.filter(id => composedFirstIds.includes(id));
+    const tiedTail = tiedYearIds.filter(id => !composedFirstIds.includes(id));
+    expect(tiedHead.length, "part of the tie group belongs to the first window").toBeGreaterThan(0);
+    expect(tiedTail.length, "the rest of the tie group belongs to the second window").toBeGreaterThan(0);
+    expect(composedFirstIds.slice(-tiedHead.length), "the head of the tie group closes the first window")
+      .toEqual(tiedHead);
+    expect(composedSecondIds.slice(0, tiedTail.length), "the tail of the tie group opens the second window")
+      .toEqual(tiedTail);
+
+    // The composed page is the filter's own year-ascending order, never an accidental ID order: the two
+    // low-id rows sit inside the tie group at the end rather than at the front.
+    const ascendingCopy = [...composedFirstIds].sort((left, right) => left - right);
+    expect(
+      composedFirstIds.some((id, index) => id !== ascendingCopy[index]),
+      "the composed window keeps the applied ordering rather than falling back to ID order",
+    ).toBe(true);
+
+    // 3. A sort direction across the whole published catalog, on its last window at the API's own maximum
+    //    page size. The tail of a year-desc ordering is a set of tied years whose IDs are interleaved
+    //    with the years before them, so this fails if the outer read lost the sort or the tie-breaker.
+    const yearDescending = inSortOrder(publishedById, "year-desc");
+    const yearPageCount = totalPages(yearDescending.length, LIVE_MAX_PAGE_SIZE);
+    const yearWindow = pageSlice(yearDescending, yearPageCount, LIVE_MAX_PAGE_SIZE);
+    const yearAnswered = await readWindow("sort=year-desc", yearPageCount, LIVE_MAX_PAGE_SIZE);
+    expectWholeWindow(yearAnswered, yearDescending, yearPageCount, yearPageCount, "year-desc last page");
+
+    const yearValues = yearWindow.map(row => row.year);
+    expect(yearValues, "the window is ordered by year descending")
+      .toEqual([...yearValues].sort((left, right) => right - left));
+    const yearIds = idsIn(yearAnswered);
+    const yearIdsAscendingCopy = [...yearIds].sort((left, right) => left - right);
+    expect(
+      yearIds.some((id, index) => id !== yearIdsAscendingCopy[index]),
+      "the sorted window is not the same rows in ID order",
+    ).toBe(true);
+
+    const idsByYear = new Map<number, number[]>();
+    yearWindow.forEach(row => {
+      const yearGroup = idsByYear.get(row.year) ?? [];
+      yearGroup.push(row.id);
+      idsByYear.set(row.year, yearGroup);
+    });
+    expect(idsByYear.size, "the sorted window holds more than one tied year group").toBeGreaterThan(1);
+    for (const [year, yearGroup] of idsByYear) {
+      expect(yearGroup, `year ${year} ties stay ID ascending inside the window`)
+        .toEqual([...yearGroup].sort((left, right) => left - right));
+    }
+
+    // 4. The facet routes are untouched by how a page window is chosen: they still describe the published
+    //    catalog, not the current page.
+    const facetRoutes: Array<{ name: string; path: string; expected: string[] }> = [
+      { name: "makes", path: "/api/listings/makes", expected: expectedMakeOptions() },
+      { name: "locations", path: "/api/listings/locations", expected: expectedLocationOptions() },
+      { name: "currencies", path: "/api/listings/currencies", expected: expectedCurrencyOptions() },
+    ];
+    for (const facet of facetRoutes) {
+      const response = await request.get(absoluteLiveUrl(facet.path));
+      expect(response.status(), `the ${facet.name} route still answers through the Web host`).toBe(200);
+      expect(await response.json(), `the ${facet.name} route still reports the published options`)
+        .toEqual(facet.expected);
+    }
+  });
+
+  for (const viewport of VIEWPORTS) {
+    test(`the rendered later page of the composed filter keeps its own cards at ${viewport.width}px (${viewport.layout})`, async ({ page }) => {
+      test.setTimeout(240_000);
+      await page.setViewportSize({ width: viewport.width, height: viewport.height });
+
+      const composedOrder = filterPublished({ ...COMPOSED_FILTER });
+      await gotoLiveListings(page, composedFilterUrl(2));
+
+      await expectWindow(
+        page,
+        composedOrder,
+        2,
+        `the composed filter's second window at ${viewport.width}px`,
+      );
+
+      // The rows this window owns carry no picture in any shape, so the card keeps its placeholder and
+      // renders no image element for them.
+      for (const row of pageSlice(composedOrder, 2)) {
+        const card = cardOf(page, row.id);
+        await expect(card, `card ${row.id} is rendered on the second window`).toBeAttached();
+        expect(coverOf(row), `the fixture gives listing ${row.id} no picture`).toBeNull();
+        await expect(card.locator("img"), `card ${row.id} renders no image element`).toHaveCount(0);
+        await expect(card.locator(".image-placeholder"), `card ${row.id} keeps its placeholder`).toHaveCount(1);
+      }
+
+      // Back one window through the real control: the head of the same tie group and the cards that do
+      // own a cover, all still the same rows the filter ordered.
+      await goToPage(page, "Previous");
+      await expectWindow(page, composedOrder, 1, `the composed filter's first window at ${viewport.width}px`);
+
+      for (const row of pageSlice(composedOrder, 1)) {
+        const card = cardOf(page, row.id);
+        const cover = coverOf(row);
+        if (cover === null) {
+          await expect(card.locator("img"), `card ${row.id} shows no picture`).toHaveCount(0);
+          continue;
+        }
+
+        // The card's own cover: its first ordered photo, or the older single reference it carries.
+        await expect(card.locator("img"), `card ${row.id} shows its own cover`)
+          .toHaveCount(1);
+        await expect(card.locator("img"), `card ${row.id} reports the cover the listing owns`)
+          .toHaveAttribute("src", cover);
+      }
+    });
+  }
 });

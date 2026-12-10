@@ -29,6 +29,11 @@ Continue from the verified published browsing slice. Keep prices in each listing
 
 ## Recently Completed
 
+- Task 36 verified published catalog paging at scale on 2026-12-10.
+  - The paged API selects ordered, filtered listing IDs before resolving card covers. The page read stays one SQL statement with the existing sort and ID tie-breaker. The count and facet queries retain their existing behavior.
+  - On PostgreSQL 17.11 with 10,000 published and 1,000 unpublished listings, page 1250 went from 10,000 to 8 cover lookups and a median of 15.05 to 2.21 ms on repeated SQL reads. Year-descending page 300 went from 7,200 to 24 lookups. The selective page showed no speedup. See [measurements and reproduction](CATALOG_SCALE_BENCHMARK.md).
+  - Windows restore and solution build passed, with 538/538 .NET tests. The scale API verification passed 338/338, fixture ownership checks passed 9/9, and Chromium passed 63/63 live cases with retries disabled. The live suite covered the Web proxy, later pages with ties, cover fallbacks and published-only options. Run `live_20261210191023_q4n3ap` confirmed cleanup of the hosts, ports, PostgreSQL container and volume.
+
 - Task 35 Release Web PWA installability regression verified locally on 2026-12-10.
   - `npm run test:pwa` checks the Production host from a fresh Release publish in Chromium. It verifies the manifest and decoded install icons, service-worker activation and control across reload, and Blazor startup and fingerprinted asset integrity without browser errors.
   - Windows solution restore and build passed, with 538/538 .NET tests. The Release Chromium suite passed with retries disabled and verified host, port, and publish-directory cleanup. See [Release PWA installability suite](../../e2e/README.md#release-pwa-installability-suite-pwa) for reproducible checks and manual Chrome installation steps.
