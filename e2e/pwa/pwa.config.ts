@@ -8,6 +8,7 @@ export default defineConfig({
   timeout: 90_000,
   workers: 1,
   retries: 0,
+  captureGitInfo: { commit: true, diff: false },
   reporter: [["list"], ["json", { outputFile: path.resolve(__dirname, "../pwa-e2e-report.json") }]],
   use: {
     browserName: "chromium",

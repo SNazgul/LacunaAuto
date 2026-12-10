@@ -349,10 +349,10 @@ PostgreSQL, no Docker, no secrets and no running host: the suite publishes
 section above). A failed `npm run test:pwa` fails the job, which fails the
 workflow and marks the published `Qwen UI Review` check run as a failure
 (`needs: [prepare, review, live-e2e, pwa-e2e]`). Its evidence is printed into the
-job log and published as the `pwa-e2e-<run_id>` artifact (`if: always()`); the
-`live-e2e-<run_id>` and `qwen-ui-review-<run_id>` artifacts and the PR comment
-shape are otherwise unchanged, and the comment and check summary now also name the
-Release PWA job result.
+job log and published as the `pwa-e2e-<run_id>` artifact (`if: always()`).
+The review job downloads successful Release PWA evidence from the same workflow
+run and verifies the report's SHA before Qwen reviews it. The PR comment and
+check summary include the Release PWA job result.
 
 
 ## Isolation and locale assumptions

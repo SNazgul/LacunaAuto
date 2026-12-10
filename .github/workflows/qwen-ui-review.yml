@@ -178,7 +178,8 @@ jobs:
 
   review:
     name: Run Qwen review on exact PR SHA
-    needs: prepare
+    needs: [prepare, pwa-e2e]
+    if: always() && needs.prepare.result == 'success'
     runs-on: windows-latest
     timeout-minutes: 45
     permissions:
@@ -236,6 +237,13 @@ jobs:
           node --test e2e/tools/qwen-browser-probe.test.mjs
           exit $LASTEXITCODE
 
+      - name: Download exact-head Release PWA evidence
+        if: needs.pwa-e2e.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: pwa-e2e-${{ github.run_id }}
+          path: e2e
+
       - name: Run Strata Qwen UI review
         id: qwen
         continue-on-error: true
@@ -248,6 +256,7 @@ jobs:
           QWEN_ACCEPTANCE: ${{ needs.prepare.outputs.acceptance }}
           QWEN_BASE_SHA: ${{ needs.prepare.outputs.base_sha }}
           QWEN_HEAD_SHA: ${{ needs.prepare.outputs.head_sha }}
+          PWA_E2E_JOB_RESULT: ${{ needs.pwa-e2e.result }}
           QWEN_BACKEND_RELEVANT: ${{ needs.prepare.outputs.backend_relevant }}
           QWEN_UI_RELEVANT: ${{ needs.prepare.outputs.ui_relevant }}
           QWEN_API_BASE_URL: http://127.0.0.1:5133/
@@ -255,6 +264,22 @@ jobs:
           QWEN_POSTGRES_BOOTSTRAP_STATUS: ${{ steps.postgres.outcome }}
           ConnectionStrings__LacunaAuto: Host=127.0.0.1;Port=5432;Database=lacunaauto;Username=lacunaauto;Password=lacunaauto_dev_password
         run: |
+          if ($env:PWA_E2E_JOB_RESULT -eq "success") {
+            $pwaReport = Get-Content e2e/pwa-e2e-report.json -Raw | ConvertFrom-Json
+            $pwaEvidence = Get-Content e2e/e2e-artifacts-pwa/pwa-evidence.json -Raw | ConvertFrom-Json
+            $pwaCleanup = Get-Content e2e/e2e-artifacts-pwa/pwa-cleanup.json -Raw | ConvertFrom-Json
+            if ($pwaReport.config.metadata.gitCommit.hash -ne $env:QWEN_HEAD_SHA -or
+                $pwaReport.stats.expected -ne 1 -or $pwaReport.stats.unexpected -ne 0 -or
+                $pwaReport.stats.flaky -ne 0 -or $pwaReport.stats.skipped -ne 0 -or
+                $null -eq $pwaEvidence.diagnostics -or $pwaEvidence.diagnostics.Count -ne 0 -or
+                $pwaEvidence.firstBootWasmCount -lt 1 -or $pwaEvidence.reloadWasmCount -lt 1 -or
+                $null -eq $pwaEvidence.errors -or $pwaEvidence.errors.Count -ne 0 -or
+                $pwaCleanup.allPassed -ne $true) {
+              throw "Release PWA evidence is incomplete or does not match the reviewed head."
+            }
+            $env:QWEN_ACCEPTANCE += " Review the same-run Release PWA evidence for ${env:QWEN_HEAD_SHA} in e2e/pwa-e2e-report.json, e2e/e2e-artifacts-pwa/pwa-evidence.json, and e2e/e2e-artifacts-pwa/pwa-cleanup.json. The Release PWA CI job passed and the workflow verified the report's head SHA, test result, browser diagnostics, both WASM boots, and cleanup. Use that executed evidence for the Release environment; the review runner's Development host covers the separate regression suite."
+          }
+
           $reviewDirectory = "e2e\qwen-reviews"
           New-Item -ItemType Directory -Force -Path $reviewDirectory | Out-Null
 
