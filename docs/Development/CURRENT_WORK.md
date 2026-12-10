@@ -29,6 +29,10 @@ Continue from the verified published browsing slice. Keep prices in each listing
 
 ## Recently Completed
 
+- Task 35 Release Web PWA installability regression verified locally on 2026-12-10.
+  - `npm run test:pwa` checks the Production host from a fresh Release publish in Chromium. It verifies the manifest and decoded install icons, service-worker activation and control across reload, and Blazor startup and fingerprinted asset integrity without browser errors.
+  - Windows solution restore and build passed, with 538/538 .NET tests. The Release Chromium suite passed with retries disabled and verified host, port, and publish-directory cleanup. See [Release PWA installability suite](../../e2e/README.md#release-pwa-installability-suite-pwa) for reproducible checks and manual Chrome installation steps.
+
 - Task 34 bounded Home feed verified locally on 2026-12-09.
   - Home requests page 1 with a page size of 8. The paged route filters for publication and applies ID order and pagination in PostgreSQL. Home shows the preview count and links to the unfiltered Listings catalog in English, Ukrainian, and Russian.
   - Chromium at 390 and 1440 px verified the Home request and response, eight rendered cards in ID order, and navigation to cards on later Listings pages. The isolated fixture had 132 published listings and eight unpublished controls. The catalog guard verified every published ID across pages. The public unpaged route returned all 132 published cards and remains a potentially unbounded compatibility endpoint.
