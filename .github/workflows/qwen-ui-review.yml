@@ -555,9 +555,93 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+  pwa-e2e:
+    name: Release PWA installability E2E on exact PR SHA
+    needs: prepare
+    runs-on: windows-latest
+    timeout-minutes: 35
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout exact PR head
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.head_sha }}
+          clean: true
+          persist-credentials: false
+
+      - name: Set up .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
+
+      - name: Install E2E dependencies
+        shell: pwsh
+        working-directory: e2e
+        run: |
+          npm ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          npx playwright install chromium
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # The suite owns its whole fixture: it publishes LacunaAuto.Web in Release, serves that
+      # publish output in Production on its own port, and answers the catalog proxy with an
+      # in-process stub. It needs no PostgreSQL service, no Docker, no secrets, and no network
+      # origin, so this job stays inside the same trust boundary as the other gate jobs.
+      - name: Run Release PWA installability suite (npm run test:pwa)
+        shell: pwsh
+        working-directory: e2e
+        run: |
+          npm run test:pwa
+          exit $LASTEXITCODE
+
+      - name: Print Release PWA setup and cleanup evidence
+        if: always()
+        shell: pwsh
+        run: |
+          foreach ($path in @("e2e\pwa-e2e-report.json", "e2e\e2e-artifacts-pwa\pwa-evidence.json", "e2e\e2e-artifacts-pwa\pwa-cleanup.json", "e2e\e2e-artifacts-pwa\stub-api-requests.json")) {
+            if (Test-Path $path) {
+              Write-Host "===== $path ====="
+              Get-Content $path -Raw
+            }
+            else {
+              Write-Host "===== $path ===== not written by this run"
+            }
+          }
+
+          foreach ($log in @("e2e\e2e-artifacts-pwa\web.log")) {
+            if (Test-Path $log) {
+              Write-Host "===== tail $log ====="
+              Get-Content $log -Tail 60
+            }
+          }
+
+      - name: Upload Release PWA E2E evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pwa-e2e-${{ github.run_id }}
+          path: |
+            e2e/pwa-e2e-report.json
+            e2e/e2e-artifacts-pwa/pwa-evidence.json
+            e2e/e2e-artifacts-pwa/pwa-cleanup.json
+            e2e/e2e-artifacts-pwa/stub-api-requests.json
+            e2e/e2e-artifacts-pwa/web.log
+            e2e/e2e-artifacts-pwa/tests/
+          if-no-files-found: warn
+          retention-days: 14
+
   publish:
     name: Publish review to PR
-    needs: [prepare, review, live-e2e]
+    needs: [prepare, review, live-e2e, pwa-e2e]
     if: always() && needs.prepare.result == 'success'
     runs-on: ubuntu-latest
     permissions:
@@ -580,6 +664,7 @@ jobs:
           MODEL_RESULT: ${{ needs.review.outputs.model_result }}
           REVIEW_JOB_RESULT: ${{ needs.review.result }}
           LIVE_E2E_JOB_RESULT: ${{ needs['live-e2e'].result }}
+          PWA_E2E_JOB_RESULT: ${{ needs['pwa-e2e'].result }}
         with:
           github-token: ${{ github.token }}
           script: |
@@ -587,9 +672,10 @@ jobs:
 
             const result = process.env.MODEL_RESULT || 'ERROR';
             const liveJobResult = process.env.LIVE_E2E_JOB_RESULT || 'unknown';
+            const pwaJobResult = process.env.PWA_E2E_JOB_RESULT || 'unknown';
             const conclusion =
               result === 'PASS' && process.env.RUNNER_EXIT === '0' && process.env.REVIEW_JOB_RESULT === 'success' &&
-              liveJobResult === 'success' ? 'success' :
+              liveJobResult === 'success' && pwaJobResult === 'success' ? 'success' :
               'failure';
 
             const runUrl =
@@ -611,6 +697,7 @@ jobs:
               '- Runner exit: `' + (process.env.RUNNER_EXIT || 'unknown') + '`',
               '- Review job: `' + process.env.REVIEW_JOB_RESULT + '`',
               '- Live catalog E2E job: `' + liveJobResult + '` (artifact: live-e2e-' + context.runId + ')',
+              '- Release PWA installability E2E job: `' + pwaJobResult + '` (artifact: pwa-e2e-' + context.runId + ')',
               '- Workflow run: ' + runUrl
             ].join('\n');
 
@@ -640,6 +727,7 @@ jobs:
           MODEL_RESULT: ${{ needs.review.outputs.model_result }}
           REVIEW_JOB_RESULT: ${{ needs.review.result }}
           LIVE_E2E_JOB_RESULT: ${{ needs['live-e2e'].result }}
+          PWA_E2E_JOB_RESULT: ${{ needs['pwa-e2e'].result }}
         with:
           github-token: ${{ github.token }}
           script: |
@@ -672,6 +760,7 @@ jobs:
               '- Runner exit: `' + (process.env.RUNNER_EXIT || 'unknown') + '`',
               '- Review job: `' + process.env.REVIEW_JOB_RESULT + '`',
               '- Live catalog E2E job: `' + (process.env.LIVE_E2E_JOB_RESULT || 'unknown') + '` (report: e2e/live-e2e-report.json, cleanup proof: e2e/e2e-artifacts-live/live-cleanup.json in the live-e2e-' + context.runId + ' artifact)',
+              '- Release PWA installability E2E job: `' + (process.env.PWA_E2E_JOB_RESULT || 'unknown') + '` (evidence: e2e/e2e-artifacts-pwa/pwa-evidence.json, cleanup proof: e2e/e2e-artifacts-pwa/pwa-cleanup.json in the pwa-e2e-' + context.runId + ' artifact)',
               '- Workflow run: ' + runUrl,
               ''
             ].join('\n');

@@ -5,6 +5,7 @@
     "test": "playwright test",
     "test:negative": "playwright test --config=negative/negative.config.ts",
     "test:live": "playwright test --config=live/live.config.ts",
+    "test:pwa": "playwright test --config=pwa/pwa.config.ts",
     "test:fixture-safety": "node --test live/setup/resource-ownership.test.ts"
   },
   "dependencies": {

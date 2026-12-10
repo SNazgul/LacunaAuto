@@ -49,6 +49,7 @@ cd e2e
 npm test            # full suite (specs/)
 npm run test:negative   # fault-injection checks, EXPECTED to fail (see below)
 npm run test:live       # live catalog suite: real Web/API + isolated PostgreSQL (see live/ below)
+npm run test:pwa        # Release publish output + Chromium installability (see pwa/ below)
 npm run test:fixture-safety   # live fixture ownership checks, no Docker/PostgreSQL/browser needed
 ```
 
@@ -108,6 +109,11 @@ stay hardcoded.
 | `preference-readiness.spec.ts` | After a preference-triggered reload the helper returns only when the app is rendered (8 cards + localized strings), including a run where every response is delayed by 400 ms |
 | `responsive.spec.ts` | Home and Listings grids at 599/600/899/900/1199/1200 px produce 1/2/2/3/3/4 columns; bottom nav visible at 1023 px and hidden at 1024 px; Listing Details at 390 and 1440 px has no horizontal document overflow and the shell/price stay inside the viewport |
 | `pwa-assets.spec.ts` | `/manifest.webmanifest` returns 200 with the expected name/short name/start URL/display and 192/512 icons; both icon files return 200; the root HTML references Blazor |
+
+The table above is the mocked `specs/` suite. Three more suites run under their own
+config: `negative/` (`npm run test:negative`), `live/` (`npm run test:live`, real
+API + PostgreSQL), and `pwa/` (`npm run test:pwa`, the Release publish output in
+Chromium - see its own section below).
 
 ## Negative checks (`negative/`)
 
@@ -223,6 +229,65 @@ flaky live case surfaces as a failure instead of being hidden by a retry, and
 writes `e2e/live-e2e-report.json`. Re-run the suite to check stability - each
 run uses a new database name and removes it again.
 
+## Release PWA installability suite (`pwa/`)
+
+Run from a checkout with the .NET 10 SDK and Node.js 22 or later:
+
+```powershell
+cd e2e
+npm ci
+npx playwright install chromium
+npm run test:pwa
+```
+
+The runner cleans the Release Web projects, publishes `LacunaAuto.Web` in
+Release and runs the published DLL in Production. A loopback catalog stub
+supplies Home data through the Web proxy, so the suite runs without PostgreSQL,
+Docker, or an API process. It starts fresh hosts on `127.0.0.1:5244` (Web) and
+`127.0.0.1:5344` (stub). Set `PWA_E2E_WEB_PORT` and `PWA_E2E_STUB_PORT` if
+those ports are in use. Run one instance per checkout. After a forced stop,
+remove a leftover `e2e/pwa/.pwa-run.lock` only after the prior runner and Web host
+have exited.
+
+The Chromium test covers the same-origin, fingerprinted manifest, its
+installability fields and decoded 192×192 and 512×512 icons, and Chromium's
+`Page.getAppManifest` and `Page.getInstallabilityErrors` diagnostics. It verifies
+that the published service worker activates at the app scope and controls the
+reloaded page. It compares boot-script bytes with import-map integrity values
+and verifies successful fingerprinted WebAssembly startup on both loads.
+Console, uncaught, failed-request and HTTP errors fail the test. The browser
+also exercises interactive navigation after reloading under worker control.
+
+The JSON report is `e2e/pwa-e2e-report.json`. The `e2e/e2e-artifacts-pwa/`
+directory contains browser evidence, proxy requests, the Web log, and cleanup
+evidence for the Web process, the stub, and the per-run publish directory.
+
+### Manual installation in Chrome
+
+The automated test covers Chromium's installability checks on a trusted
+loopback origin. Check the browser's install UI, OS registration, and standalone
+launch separately. For a populated Home page, first start the Development API
+and PostgreSQL described in [Setup from a fresh checkout](#setup-from-a-fresh-checkout).
+From the repository root, publish the Web host and leave it running:
+
+```powershell
+$publishDir = Join-Path ([System.IO.Path]::GetTempPath()) "lacuna-pwa-$([guid]::NewGuid())"
+dotnet publish src/LacunaAuto.Web/LacunaAuto.Web -c Release -o $publishDir
+$env:DOTNET_ENVIRONMENT = "Production"
+$env:ASPNETCORE_URLS = "http://127.0.0.1:5244"
+$env:ListingsApi__BaseUrl = "http://localhost:5133/"
+Push-Location $publishDir
+try { dotnet LacunaAuto.Web.dll } finally { Pop-Location }
+```
+
+1. In a regular Chrome profile, open `http://127.0.0.1:5244/` and inspect the
+   manifest and active worker in DevTools → Application.
+2. Install Lacuna from Chrome's address bar or app menu. Launch it from the
+   browser or OS app launcher, check that it opens in a standalone window, and
+   confirm Home and navigation work. Uninstall the test app when finished.
+3. For deployment acceptance, repeat on the production HTTPS origin in the
+   target browser and OS. Offline caching is outside this check.
+
 ## Live suite in CI (exact path)
 
 `.github/workflows/qwen-ui-review.yml` has a dedicated job
@@ -265,8 +330,29 @@ The **`Run Qwen review on exact PR SHA`** job keeps running the ordinary mocked
 suite: `tools/LacunaAuto.QwenUiTester` calls `playwright test` against the Web
 host it starts (`http://127.0.0.1:5132/`) and preserves `e2e-report.json`, and it
 also runs `node --test e2e/tools/qwen-browser-probe.test.mjs`. So a CI run now
-executes two Playwright suites: the mocked one inside the review job, and the
-live one in `jobs.live-e2e`.
+executes three Playwright suites: the mocked one inside the review job, the live
+one in `jobs.live-e2e`, and the Release publish one in `jobs.pwa-e2e`.
+
+```text
+jobs.pwa-e2e.steps:
+  Checkout exact PR head (actions/checkout@v4, ref: ${{ needs.prepare.outputs.head_sha }})
+  Set up .NET 10 / Set up Node.js 22 (npm cache on e2e/package-lock.json)
+  npm ci && npx playwright install chromium
+  npm run test:pwa                     # playwright test --config=pwa/pwa.config.ts
+  Print Release PWA setup and cleanup evidence
+  Upload Release PWA E2E evidence (actions/upload-artifact@v4, if: always())
+```
+
+`pwa-e2e` runs on `windows-latest` on the same locked PR head SHA and needs no
+PostgreSQL, no Docker, no secrets and no running host: the suite publishes
+`LacunaAuto.Web` in Release, serves it on `127.0.0.1` and stops it again (see the
+section above). A failed `npm run test:pwa` fails the job, which fails the
+workflow and marks the published `Qwen UI Review` check run as a failure
+(`needs: [prepare, review, live-e2e, pwa-e2e]`). Its evidence is printed into the
+job log and published as the `pwa-e2e-<run_id>` artifact (`if: always()`); the
+`live-e2e-<run_id>` and `qwen-ui-review-<run_id>` artifacts and the PR comment
+shape are otherwise unchanged, and the comment and check summary now also name the
+Release PWA job result.
 
 
 ## Isolation and locale assumptions
@@ -289,9 +375,13 @@ live one in `jobs.live-e2e`.
   therefore exercised through the same `localStorage` key the app itself writes,
   and persistence is verified across reloads. A UI-driven check becomes
   possible when that window is implemented.
-- PWA **installability** is not verified (no manifest parsing beyond the served
-  JSON, no install prompt, no service worker). Only manifest/icon asset checks are
-  covered.
+- PWA **installability** is not covered by `specs/` (that suite runs against a
+  Development host, which has no fingerprinted assets, no import-map integrity
+  values and no published service worker). It is covered against the real Release
+  publish output by the `pwa/` suite described above. What remains unverified
+  there: a real browser install UI and OS/launcher registration, the HTTPS
+  production origin, per-platform install behaviour, and offline caching - the
+  published worker intentionally does only `skipWaiting()`/`clients.claim()`.
 - Visual appearance is asserted through layout/geometry checks (grid columns,
   overflow, element positions) plus one manual screenshot of the 404 page; no
   screenshot-diffing is used.
