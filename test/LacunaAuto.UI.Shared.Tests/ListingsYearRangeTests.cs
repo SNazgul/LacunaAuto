@@ -54,6 +54,11 @@ public sealed class ListingsYearRangeTests : IDisposable
                 && invocation.Arguments[0] is not null
                 && invocation.Arguments[1] as string == "#listings-filter-panel"
                 && invocation.Arguments[2] as string == ".filter-trigger");
+        // Applying a make from the keyboard disables that combobox while the new results request runs,
+        // so the page asks the host to hand the input its focus back once the answer arrives.
+        _context.JSInterop.Setup<string>(
+            "lacunaListings.restoreListingsControlFocus",
+            invocation => invocation.Arguments.Count == 3);
     }
 
     public void Dispose()

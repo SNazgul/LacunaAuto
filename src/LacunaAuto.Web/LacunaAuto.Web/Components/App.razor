@@ -40,9 +40,7 @@
 
         window.lacunaListings.scrollListingCardIntoView = function (cardId, headerSelector)
         {
-            // Returning from a detail page has to land on the card the visitor left, not on the top
-            // of the page: the same sticky-header offset the pager uses keeps that card readable
-            // below the header instead of hidden behind it.
+            // The same sticky-header offset the pager uses keeps the card readable below the header.
             if (typeof cardId !== "string" || cardId.length === 0)
             {
                 return;
@@ -76,14 +74,77 @@
             option.scrollIntoView({ block: "nearest", inline: "nearest" });
         };
 
-        // The Listings filter panel is one element in the Blazor render tree. The app owns the
-        // open/closed state and the inert page header/results column; these helpers complete the
-        // modal contract: everything else behind the open mobile dialog becomes inert so neither
-        // keyboard nor pointer input can reach the app background, Tab and Shift+Tab stay inside
-        // the dialog, focus is returned to the trigger when the dialog closes or when the viewport
-        // narrows, and the app is told when the viewport crosses the desktop breakpoint so a modal
-        // never persists as the sidebar. The page itself is never scroll-locked: the dialog owns
-        // its own scroll area.
+        // A control is only a focus target when it is drawn and not behind the open filter dialog.
+        const listingsFocusTarget = function (selector)
+        {
+            if (typeof selector !== "string" || selector.length === 0)
+            {
+                return null;
+            }
+
+            const element = document.querySelector(selector);
+            if (!(element instanceof HTMLElement) ||
+                element.getClientRects().length === 0 ||
+                element.closest("[inert]") !== null)
+            {
+                return null;
+            }
+
+            return element;
+        };
+
+        // "nearest" leaves an already-visible control exactly where it is, and the fallback is used
+        // only when the named control is not a target at all - which is the case for the mobile filter
+        // trigger at the sidebar breakpoint, where the persistent filter region stands in its place.
+        const focusListingsControl = function (selector, fallbackSelector)
+        {
+            const candidates = [selector, fallbackSelector];
+            for (let index = 0; index < candidates.length; index++)
+            {
+                const target = listingsFocusTarget(candidates[index]);
+                if (target === null)
+                {
+                    continue;
+                }
+
+                target.scrollIntoView({ block: "nearest", inline: "nearest" });
+                target.focus({ preventScroll: true });
+                if (document.activeElement === target)
+                {
+                    return candidates[index];
+                }
+            }
+
+            return "";
+        };
+
+        window.lacunaListings.focusListingsControl = function (selector, fallbackSelector)
+        {
+            focusListingsControl(selector, fallbackSelector);
+        };
+
+        // The repair for a control the app itself disabled while answering the change its own
+        // activation started. onlyIfFocusIsLost keeps the repair from pulling back a visitor who moved
+        // focus elsewhere while waiting. It returns the control that took the focus, or nothing.
+        window.lacunaListings.restoreListingsControlFocus = function (selector, fallbackSelector, onlyIfFocusIsLost)
+        {
+            if (onlyIfFocusIsLost === true)
+            {
+                const active = document.activeElement;
+                if (active !== null && active !== document.body && active !== document.documentElement)
+                {
+                    return "";
+                }
+            }
+
+            return focusListingsControl(selector, fallbackSelector);
+        };
+
+        // The app owns the filter panel's open/closed state; these helpers complete the modal contract:
+        // everything behind an open mobile dialog becomes inert, Tab and Shift+Tab stay inside it, focus
+        // returns to the trigger when it closes or the viewport narrows, and the app is told when the
+        // viewport crosses the desktop breakpoint so a modal never persists as the sidebar. The page is
+        // never scroll-locked: the dialog owns its own scroll area.
         (function ()
         {
             const focusableSelector = [
@@ -124,10 +185,8 @@
                     .filter((element) => !element.closest("[inert]") && element.getClientRects().length > 0);
             };
 
-            // Inert means "outside the panel, therefore unreachable": every sibling of every
-            // ancestor between the panel and <body> is made inert, which covers the app shell and
-            // the bottom navigation instead of only the Listings header and results. Elements the
-            // dialog itself needs (the click-to-close backdrop) opt out explicitly.
+            // Every sibling of every ancestor between the panel and <body> becomes inert; the dialog's
+            // own click-to-close backdrop opts out.
             const setBackgroundInert = function (enabled)
             {
                 if (!enabled)
@@ -191,9 +250,8 @@
                 const last = items[items.length - 1];
                 const active = document.activeElement;
 
-                // Focus on the dialog container itself (where the panel lands when it opens) has
-                // no natural Tab neighbour, so both directions are pulled into the dialog instead of
-                // leaving through the element that precedes the panel in document order.
+                // The dialog container itself has no natural Tab neighbour, so both directions are
+                // pulled into the dialog.
                 if (!panel.contains(active) || !items.includes(active))
                 {
                     event.preventDefault();

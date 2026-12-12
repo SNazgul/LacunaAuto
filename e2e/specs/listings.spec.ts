@@ -441,29 +441,30 @@ const trackLocationOptionRequests = (page: Page): string[] => {
   return urls;
 };
 
-// An option row is a <li role="option"> whose only interactive element is the nested
-// <button class="filter-option-button"> (its mousedown default is prevented so the combobox
-// keeps focus). Mouse selection has to drive that button: clicking the list item itself leaves
-// the typed draft unapplied. Keyboard selection is covered separately by the Enter tests.
+// An option row is a <li role="option"> that carries its own mouse handling: a listbox option may not
+// contain a second control, so the whole row is the element a pointer activates.
+// The combobox names its own listbox only while that listbox is rendered, so its reference is read
+// after the popup is open. Keyboard selection is covered separately by the Enter tests.
 const comboboxListboxSelector = async (combobox: Locator): Promise<string> => {
   const listboxId = await combobox.getAttribute("aria-controls");
-  expect(listboxId, "every listings combobox references its own option listbox").not.toBeNull();
+  expect(listboxId, "an open listings combobox references its own option listbox").not.toBeNull();
   return `#${listboxId}`;
 };
 
-const optionButton = (page: Page, listboxSelector: string, optionText: string): Locator =>
-  page.locator(listboxSelector).getByRole("option", { name: optionText, exact: true }).locator("button");
+const optionRow = (page: Page, listboxSelector: string, optionText: string): Locator =>
+  page.locator(listboxSelector).getByRole("option", { name: optionText, exact: true });
 
 // optionText must identify exactly one option of the combobox, as in every listing filter label.
 const selectComboboxOption = async (page: Page, combobox: Locator, optionText: string) => {
-  const listboxSelector = await comboboxListboxSelector(combobox);
   await combobox.click();
+  await expect(combobox, "the combobox opened its option listbox").toHaveAttribute("aria-expanded", "true");
+  const listboxSelector = await comboboxListboxSelector(combobox);
   await combobox.fill(optionText);
   // The popup is re-rendered by Blazor after the draft is typed. Waiting until the narrowed list
   // shows exactly the requested option synchronises the click with that render, and the click is
-  // then aimed at that row's own button instead of a list item or a stale row.
+  // then aimed at that option row instead of a stale row.
   await expect(page.locator(listboxSelector).getByRole("option")).toHaveText([optionText]);
-  await optionButton(page, listboxSelector, optionText).click();
+  await optionRow(page, listboxSelector, optionText).click();
   // Applying an option closes its popup: this confirms the selection reached the app before the
   // caller asserts on listings requests or rendered cards.
   await expect(page.locator(listboxSelector)).toHaveCount(0);
@@ -2616,7 +2617,8 @@ test.describe("Listings screen", () => {
     await expect(locationFilter).toHaveAttribute("role", "combobox");
     await expect(locationFilter).toHaveAttribute("aria-autocomplete", "list");
     await expect(locationFilter).toHaveAttribute("aria-haspopup", "listbox");
-    await expect(locationFilter).toHaveAttribute("aria-controls", "listings-location-options");
+    // The IDREF is only stated while the listbox it names exists, so a closed combobox carries none.
+    await expect(locationFilter).not.toHaveAttribute("aria-controls");
     await expect(locationFilter).toHaveAttribute("aria-expanded", "false");
 
     // The options come from the independent locations route and never carry a filter query.
@@ -3013,7 +3015,7 @@ test.describe("Listings screen", () => {
     await expect(page.locator("#listings-location-options [role='option']")).toHaveText([
       "All locations", "Kyiv, Ukraine", "Lviv, Ukraine", "Odesa, Ukraine",
     ]);
-    await optionButton(page, "#listings-location-options", "Odesa, Ukraine").click();
+    await optionRow(page, "#listings-location-options", "Odesa, Ukraine").click();
     await expect(locationFilter).toHaveValue("Odesa, Ukraine");
     await expect(page.locator("#listings-location-options")).toHaveCount(0);
     await expect(page.locator(".listing-card")).toHaveCount(1);
@@ -4063,7 +4065,8 @@ test.describe("Listings screen", () => {
     await expect.poll(() => filterPanelIsOpen(page),
       { message: "the modal state ends at the desktop breakpoint", timeout: 10_000 }).toBe(false);
     await expect(filterPanel(page), "the same element stays visible as the sidebar").toBeVisible();
-    await expect(filterPanel(page), "the sidebar keeps no dialog role").not.toHaveAttribute("role");
+    await expect(filterPanel(page), "the sidebar is the complementary region, not a dialog")
+      .toHaveAttribute("role", "complementary");
     await expect(filterPanel(page), "the sidebar keeps no aria-modal contract").not.toHaveAttribute("aria-modal");
     await expect(filterBackdrop(page), "the backdrop is dropped with the modal state").toHaveCount(0);
     await expect(filterTrigger(page), "the trigger is dropped at the desktop width").toBeHidden();

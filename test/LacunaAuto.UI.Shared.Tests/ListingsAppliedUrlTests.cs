@@ -42,6 +42,11 @@ public sealed class ListingsAppliedUrlTests : IDisposable
         _context.JSInterop.SetupVoid(
             "lacunaListings.focusListingsResultsAfterPaging",
             invocation => invocation.Arguments.Count == 3);
+        // A chip removal or a reset hands focus back to the control that stays on screen, so the screen
+        // asks the host to focus it (the control plus a fallback for the layout that hides it).
+        _context.JSInterop.SetupVoid(
+            "lacunaListings.focusListingsControl",
+            invocation => invocation.Arguments.Count == 2);
     }
 
     public void Dispose()

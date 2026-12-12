@@ -4,7 +4,10 @@
 @using System.Globalization
 @inject IStringLocalizer<Resources.SharedResources> Localizer
 
-<article class="listing-card" id="@CardElementId" @onclick="HandleClick">
+@* The card is a real anchor to its own details route, so Tab reaches it and Enter follows it. The
+   caller's click callback still carries the browse state, and the browser's own navigation is
+   prevented so one activation is exactly one navigation. *@
+<a class="listing-card" id="@CardElementId" href="@BuildListingHref()" @onclick="HandleClick" @onclick:preventDefault>
     <div class="card-image">
         @if (!string.IsNullOrEmpty(Model.ImageUrl))
         {
@@ -24,7 +27,7 @@
     <div class="card-content">
         <div class="card-header">
             <span class="make-label">@Model.Make</span>
-            <h3 class="model-heading">@Model.Model @Model.TrimOrVariant</h3>
+            <h2 class="model-heading">@Model.Model @Model.TrimOrVariant</h2>
         </div>
         
         <div class="price">
@@ -47,7 +50,7 @@
             <div class="location">@Model.Location</div>
         }
     </div>
-</article>
+</a>
 
 @code {
     [Parameter, EditorRequired]
@@ -56,9 +59,8 @@
     [Parameter]
     public EventCallback OnClick { get; set; }
 
-    // Optional element name for this exact card. The listings screen uses it to bring one specific
-    // card back into view when the visitor returns from that card's details page; a caller that has
-    // no such need leaves it unset and the card renders exactly as before.
+    // Optional element name for this exact card, used by a caller that brings one specific card back
+    // into view later. A caller that has no such need leaves it unset.
     [Parameter]
     public string? CardElementId { get; set; }
 
@@ -71,6 +73,11 @@
         {
             await OnClick.InvokeAsync();
         }
+    }
+
+    private string BuildListingHref()
+    {
+        return $"/listings/{Model.Id}";
     }
 
     private string FormatMileage()
