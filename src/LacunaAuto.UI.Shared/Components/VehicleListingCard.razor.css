@@ -1,10 +1,21 @@
 .listing-card {
+    display: block;
+    /* The card is an anchor, so it must paint exactly as the block it replaced: the shell's own link
+       color and underline may not reach into the card's text. */
+    color: inherit;
+    text-decoration: none;
     background: var(--color-background);
     border-radius: var(--radius-md);
     overflow: hidden;
     cursor: pointer;
     transition: transform 0.2s, box-shadow 0.2s;
     box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+
+/* The same ring every other control on these screens draws, for keyboard focus only. */
+.listing-card:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
 }
 
 .listing-card:hover {

@@ -366,14 +366,16 @@ const expectChipTexts = async (page: Page, expected: string[], message: string):
 };
 
 // Reads every option a listings combobox currently offers, without applying anything: the popup is
-// opened, read, and dismissed with Escape, which restores the applied value.
+// opened, read, and dismissed with Escape, which restores the applied value. The combobox names its
+// own listbox only while that popup exists, so the reference is read after the popup is opened.
 const comboboxOptionLabels = async (page: Page, combobox: Locator): Promise<string[]> => {
-  const listboxId = await combobox.getAttribute("aria-controls");
-  expect(listboxId, "every listings combobox references its own option listbox").not.toBeNull();
-  const listbox = page.locator(`#${listboxId}`);
   await combobox.click();
+  await expect(combobox, "the combobox says its option list is open").toHaveAttribute("aria-expanded", "true");
+  const listboxId = await combobox.getAttribute("aria-controls");
+  expect(listboxId, "an open listings combobox references its own option listbox").not.toBeNull();
+  const listbox = page.locator(`#${listboxId}`);
   await expect(listbox, "the combobox opened its option list").toBeVisible();
-  const labels = await listbox.locator(".filter-option-item button").allInnerTexts();
+  const labels = await listbox.locator(".filter-option-item .filter-option-button").allInnerTexts();
   await page.keyboard.press("Escape");
   await expect(listbox, "Escape closed the option list").toHaveCount(0);
   return labels.map(label => squashChipText(label));

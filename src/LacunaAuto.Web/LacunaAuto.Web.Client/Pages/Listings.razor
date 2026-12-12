@@ -26,7 +26,12 @@
             </svg>
         </button>
         <div class="header-info">
-            <span class="result-count">@(_isLoading ? Localizer["Loading"] : _hasError ? Localizer["ErrorLoadingContent"] : ResultCountText())</span>
+            @* A count is not a fact while its request is running or has failed, so the transient
+               wording stays visible but out of the accessibility tree, and this one region announces
+               only a count a settled answer produced. *@
+            <span class="result-count"
+                  aria-live="polite"
+                  aria-hidden="@((_isLoading || _hasError) ? "true" : null)">@HeaderText()</span>
         </div>
         <div class="header-controls">
             <form class="search-filter" role="search" @onsubmit="ApplySearchQueryAsync" @onsubmit:preventDefault>
@@ -77,6 +82,9 @@
                 <span class="filter-trigger-label">@Localizer["Filters"]</span>
                 @if (appliedFilterCount > 0)
                 {
+                    @* Without a text boundary the label and the badge read as one word, "Filters4",
+                       which is not the name this control carries. *@
+                    @(" ")
                     <span class="filter-trigger-badge" aria-hidden="true">@appliedFilterCount</span>
                 }
             </button>
@@ -92,14 +100,20 @@
                  @onclick="CloseFilterPanelAsync"></div>
         }
 
-        <aside id="listings-filter-panel"
-               class="filter-panel @(_isFilterPanelOpen ? "is-open" : null)"
-               role="@(_isFilterPanelOpen ? "dialog" : null)"
-               aria-modal="@(_isFilterPanelOpen ? "true" : null)"
-               aria-labelledby="listings-filter-panel-title"
-               tabindex="-1"
-               @ref="_filterPanelElement"
-               @onkeydown="OnFilterPanelKeyDownAsync">
+        @* The filter controls live in one element that is the page's complementary sidebar on a wide
+           screen and a modal dialog when the panel opens. axe-core rejects role="dialog" on an aside,
+           and an axe violation on the open filter panel is a real defect on the screen being audited,
+           so the container is a div whose landmark role is stated outright - complementary while it
+           is the sidebar, dialog while it is the modal. Both spellings are axe-clean, and the panel's
+           name still comes from its heading. *@
+        <div id="listings-filter-panel"
+             class="filter-panel @(_isFilterPanelOpen ? "is-open" : null)"
+             role="@(_isFilterPanelOpen ? "dialog" : "complementary")"
+             aria-modal="@(_isFilterPanelOpen ? "true" : null)"
+             aria-labelledby="listings-filter-panel-title"
+             tabindex="-1"
+             @ref="_filterPanelElement"
+             @onkeydown="OnFilterPanelKeyDownAsync">
             <div class="filter-panel-header">
                 <h2 class="filter-panel-title" id="listings-filter-panel-title">@Localizer["Filters"]</h2>
                 <button class="filter-panel-close" type="button" aria-label="@Localizer["CloseFilters"]" @onclick="CloseFilterPanelAsync">
@@ -117,7 +131,7 @@
                            role="combobox"
                            aria-autocomplete="list"
                            aria-haspopup="listbox"
-                           aria-controls="listings-make-options"
+                           aria-controls="@(_isMakeOptionsOpen ? "listings-make-options" : null)"
                            aria-expanded="@ToAriaBoolean(_isMakeOptionsOpen)"
                            aria-activedescendant="@ActiveMakeOptionId()"
                            aria-label="@Localizer["Make"]"
@@ -126,6 +140,7 @@
                            value="@_makeQuery"
                            @oninput="OnMakeQueryInput"
                            @onfocus="OnMakeInputFocus"
+                           @onclick="OpenMakeOptionsOnClick"
                            @onblur="OnMakeInputBlurAsync"
                            @onkeydown="OnMakeInputKeyDownAsync"
                            disabled="@(_isLoading || _hasMakeOptionsError)" />
@@ -145,17 +160,17 @@
                                 @for (var index = 0; index < makeOptions.Count; index++)
                                 {
                                     var option = makeOptions[index];
+                                    @* The row itself carries the mouse handling: a listbox option may
+                                       not hold a second control, and the whole row has to activate. *@
                                     <li id="@GetMakeOptionId(index)"
                                         class="filter-option-item @(index == _highlightedMakeOptionIndex ? "is-active" : null)"
                                         role="option"
-                                        aria-selected="@(index == _highlightedMakeOptionIndex ? "true" : "false")">
-                                        <button type="button"
-                                                class="filter-option-button"
-                                                tabindex="-1"
-                                                @onmousedown:preventDefault="true"
-                                                @onclick="() => SelectMakeOptionAsync(option)">
+                                        aria-selected="@(index == _highlightedMakeOptionIndex ? "true" : "false")"
+                                        @onmousedown:preventDefault="true"
+                                        @onclick="() => SelectMakeOptionAsync(option)">
+                                        <div class="filter-option-button">
                                             @option.Label
-                                        </button>
+                                        </div>
                                     </li>
                                 }
                             }
@@ -174,7 +189,7 @@
                                role="combobox"
                                aria-autocomplete="list"
                                aria-haspopup="listbox"
-                               aria-controls="listings-model-options"
+                               aria-controls="@(_isModelOptionsOpen ? "listings-model-options" : null)"
                                aria-expanded="@ToAriaBoolean(_isModelOptionsOpen)"
                                aria-activedescendant="@ActiveModelOptionId()"
                                aria-label="@Localizer["Model"]"
@@ -183,6 +198,7 @@
                                value="@_modelQuery"
                                @oninput="OnModelQueryInput"
                                @onfocus="OnModelInputFocus"
+                               @onclick="OpenModelOptionsOnClick"
                                @onblur="OnModelInputBlurAsync"
                                @onkeydown="OnModelInputKeyDownAsync"
                                disabled="@(_isLoading || _isLoadingModels || _hasModelOptionsError)" />
@@ -205,14 +221,12 @@
                                         <li id="@GetModelOptionId(index)"
                                             class="filter-option-item @(index == _highlightedModelOptionIndex ? "is-active" : null)"
                                             role="option"
-                                            aria-selected="@(index == _highlightedModelOptionIndex ? "true" : "false")">
-                                            <button type="button"
-                                                    class="filter-option-button"
-                                                    tabindex="-1"
-                                                    @onmousedown:preventDefault="true"
-                                                    @onclick="() => SelectModelOptionAsync(option)">
+                                            aria-selected="@(index == _highlightedModelOptionIndex ? "true" : "false")"
+                                            @onmousedown:preventDefault="true"
+                                            @onclick="() => SelectModelOptionAsync(option)">
+                                            <div class="filter-option-button">
                                                 @option.Label
-                                            </button>
+                                            </div>
                                         </li>
                                     }
                                 }
@@ -230,7 +244,7 @@
                            role="combobox"
                            aria-autocomplete="list"
                            aria-haspopup="listbox"
-                           aria-controls="listings-location-options"
+                           aria-controls="@(_isLocationOptionsOpen ? "listings-location-options" : null)"
                            aria-expanded="@ToAriaBoolean(_isLocationOptionsOpen)"
                            aria-activedescendant="@ActiveLocationOptionId()"
                            aria-label="@Localizer["Location"]"
@@ -239,6 +253,7 @@
                            value="@_locationQuery"
                            @oninput="OnLocationQueryInput"
                            @onfocus="OnLocationInputFocus"
+                           @onclick="OpenLocationOptionsOnClick"
                            @onblur="OnLocationInputBlurAsync"
                            @onkeydown="OnLocationInputKeyDownAsync"
                            disabled="@(_isLoading || _isLoadingLocations || _hasLocationOptionsError)" />
@@ -261,14 +276,12 @@
                                     <li id="@GetLocationOptionId(index)"
                                         class="filter-option-item @(index == _highlightedLocationOptionIndex ? "is-active" : null)"
                                         role="option"
-                                        aria-selected="@(index == _highlightedLocationOptionIndex ? "true" : "false")">
-                                        <button type="button"
-                                                class="filter-option-button"
-                                                tabindex="-1"
-                                                @onmousedown:preventDefault="true"
-                                                @onclick="() => SelectLocationOptionAsync(option)">
+                                        aria-selected="@(index == _highlightedLocationOptionIndex ? "true" : "false")"
+                                        @onmousedown:preventDefault="true"
+                                        @onclick="() => SelectLocationOptionAsync(option)">
+                                        <div class="filter-option-button">
                                             @option.Label
-                                        </button>
+                                        </div>
                                     </li>
                                 }
                             }
@@ -524,7 +537,7 @@
                     </button>
                 </div>
             }
-        </aside>
+        </div>
 
         <div class="listings-main" inert="@BackgroundInertValue()">
             @if (appliedChips.Count > 0)
@@ -541,6 +554,7 @@
                                 </span>
                                 <button type="button"
                                         class="filter-chip-remove"
+                                        id="@ChipRemoveElementId(chip.Kind)"
                                         aria-label="@RemoveFilterChipAriaText(chip)"
                                         disabled="@_isLoading"
                                         @onclick="() => RemoveAppliedFilterChipAsync(chip.Kind)">
@@ -561,7 +575,10 @@
             }
 
             <div class="listings-content" role="region" aria-labelledby="listings-results-heading">
-                <h2 id="listings-results-heading" class="visually-hidden" tabindex="-1" @ref="_resultsHeading">@Localizer["Results"]</h2>
+                @* The screen's level-one heading and the label of its results region. It is also the
+                   focus destination after paging, and after a return from a detail page whose card is
+                   no longer part of the restored results. *@
+                <h1 id="listings-results-heading" class="visually-hidden" tabindex="-1" @ref="_resultsHeading">@Localizer["Results"]</h1>
                 @if (_isLoading)
                 {
                     <span class="visually-hidden" role="status">@Localizer["Loading"]</span>
@@ -627,6 +644,9 @@
     private const int _maxPriceFractionalDigits = 2;
     private const string _filterPanelSelector = "#listings-filter-panel";
     private const string _filterTriggerSelector = ".filter-trigger";
+    private const string _makeFilterSelector = "#listings-make-filter";
+    private const string _modelFilterSelector = "#listings-model-filter";
+    private const string _locationFilterSelector = "#listings-location-filter";
     private const string _wideLayoutMediaQuery = "(min-width: 1024px)";
 
     private readonly List<string> _availableMakes = [];
@@ -719,6 +739,18 @@
     private bool _listingsUrlNeedsNormalization;
     private int? _returnToListingId;
     private string? _pendingReturnCardId;
+    // The control a filter change has to hand focus back to. The chip row and the searchable filter
+    // controls are rebuilt together with the results a change asks for, and every one of them is
+    // disabled while that request runs, so the control a keyboard visitor activated cannot keep the
+    // focus it held - a disabled control loses focus in the browser. This names the control that takes
+    // its place once the screen is really on screen again.
+    private string? _pendingControlFocusSelector;
+    // The combobox whose own option was just chosen. Its results request disables it, so it loses the
+    // focus the visitor was working in; this names the input that has to take it back once the request
+    // finished, and the same name suppresses the focus event that return causes so the choice does not
+    // reopen the popup the visitor just closed.
+    private string? _pendingComboboxFocusSelector;
+    private string? _comboboxFocusWithoutPopupSelector;
 
     // A listings route is opened three ways: a link or refresh, where the URL is the whole state;
     // browser Back or Forward, which is the same thing with a URL the app wrote earlier; and the
@@ -888,7 +920,42 @@
                 "lacunaListings.scrollListingCardIntoView",
                 cardId,
                 ".listings-page .page-header");
-            await _resultsHeading.FocusAsync(preventScroll: true);
+            // The card is a keyboard link, so it is the place to land; the heading only stands in when
+            // that card is not on screen.
+            await JsRuntime.InvokeVoidAsync(
+                "lacunaListings.focusListingsControl",
+                $"#{cardId}",
+                "#listings-results-heading");
+        }
+
+        // Held until the controls the change rebuilt are really on screen again: the same render that
+        // replaces the chips re-enables them, and focus placed a render earlier would land on a disabled
+        // control or on nothing at all.
+        if (_pendingControlFocusSelector is not null && !_isLoading)
+        {
+            var controlFocusSelector = _pendingControlFocusSelector;
+            _pendingControlFocusSelector = null;
+            await JsRuntime.InvokeVoidAsync(
+                "lacunaListings.focusListingsControl",
+                controlFocusSelector,
+                _filterPanelSelector);
+        }
+
+        if (_pendingComboboxFocusSelector is not null && !_isLoading)
+        {
+            var comboboxSelector = _pendingComboboxFocusSelector;
+            _comboboxFocusWithoutPopupSelector = comboboxSelector;
+            var focusedSelector = await JsRuntime.InvokeAsync<string>(
+                "lacunaListings.restoreListingsControlFocus",
+                comboboxSelector,
+                _filterPanelSelector,
+                true);
+            if (focusedSelector != comboboxSelector &&
+                _comboboxFocusWithoutPopupSelector == comboboxSelector)
+            {
+                _comboboxFocusWithoutPopupSelector = null;
+                _pendingComboboxFocusSelector = null;
+            }
         }
 
         if (!_focusResultsOnNextRender || _isLoading || _hasError)
@@ -986,16 +1053,14 @@
             _totalPages = listingsPage.TotalPages;
 
             // Returning from a detail page restores the place in the results the card was opened
-            // from, not only the page: the opened card is brought back into view while it is still
-            // part of the restored result set, and a restored set that no longer contains it simply
-            // starts at the top of the page it now holds.
+            // from, not only the page: the opened card is brought back into view and given the focus
+            // while it is part of the restored result set, and a restored set that no longer holds it
+            // falls back to the named results region instead of leaving the visitor without a place.
             if (_returnToListingId is not null)
             {
                 var returnListingId = _returnToListingId.Value;
                 _returnToListingId = null;
-                _pendingReturnCardId = _listings.Any(listing => listing.Id == returnListingId)
-                    ? GetListingCardElementId(returnListingId)
-                    : null;
+                _pendingReturnCardId = GetListingCardElementId(returnListingId);
             }
 
             if (_availableMakes.Count == 0 || _hasMakeOptionsError)
@@ -1509,6 +1574,7 @@
             _ = LoadModelOptionsForSelectedMakeAsync();
         }
 
+        _pendingComboboxFocusSelector = _makeFilterSelector;
         await LoadAsync();
     }
 
@@ -1526,6 +1592,7 @@
         }
 
         _currentPage = _defaultPage;
+        _pendingComboboxFocusSelector = _modelFilterSelector;
         await LoadAsync();
     }
 
@@ -1545,6 +1612,7 @@
         // Selecting or clearing a location keeps make, model, year, mileage, fuel, transmission,
         // and sort exactly as applied, and always restarts the result set on page 1.
         _currentPage = _defaultPage;
+        _pendingComboboxFocusSelector = _locationFilterSelector;
         await LoadAsync();
     }
 
@@ -1589,6 +1657,24 @@
 
     private void OnMakeInputFocus(FocusEventArgs args)
     {
+        if (TakesRestoredComboboxFocus(_makeFilterSelector))
+        {
+            return;
+        }
+
+        _isMakeOptionsOpen = true;
+        SetMakeHighlightToSelectedOrFirst();
+    }
+
+    // An input that already owns the focus fires no focus event when it is clicked again, and the
+    // screen just gave this one its focus back, so the pointer path opens the same list here.
+    private void OpenMakeOptionsOnClick()
+    {
+        if (_isMakeOptionsOpen)
+        {
+            return;
+        }
+
         _isMakeOptionsOpen = true;
         SetMakeHighlightToSelectedOrFirst();
     }
@@ -1654,7 +1740,23 @@
 
     private void OnModelInputFocus(FocusEventArgs args)
     {
+        if (TakesRestoredComboboxFocus(_modelFilterSelector))
+        {
+            return;
+        }
+
         if (!HasSelectedMake())
+        {
+            return;
+        }
+
+        _isModelOptionsOpen = true;
+        SetModelHighlightToSelectedOrFirst();
+    }
+
+    private void OpenModelOptionsOnClick()
+    {
+        if (_isModelOptionsOpen || !HasSelectedMake())
         {
             return;
         }
@@ -1726,6 +1828,22 @@
 
     private void OnLocationInputFocus(FocusEventArgs args)
     {
+        if (TakesRestoredComboboxFocus(_locationFilterSelector))
+        {
+            return;
+        }
+
+        _isLocationOptionsOpen = true;
+        SetLocationHighlightToSelectedOrFirst();
+    }
+
+    private void OpenLocationOptionsOnClick()
+    {
+        if (_isLocationOptionsOpen)
+        {
+            return;
+        }
+
         _isLocationOptionsOpen = true;
         SetLocationHighlightToSelectedOrFirst();
     }
@@ -2403,11 +2521,35 @@
         return Localizer["RemoveFilterChip", chip.KindLabel, chip.ValueText];
     }
 
+    // One chip removal control per applied filter kind, so the surviving control can be named after
+    // the row is rebuilt instead of hunting for a control that no longer exists.
+    private static string ChipRemoveElementId(AppliedFilterKind chipKind)
+    {
+        return $"listings-chip-remove-{chipKind}";
+    }
+
+    // The chip that takes the removed chip's row, the last chip when the removed chip was last, or -
+    // when the reset emptied the row - the filter control the row belongs to. The open dialog keeps
+    // its own focus because everything outside it is inert.
+    private string BuildChipFocusSelector(int removedChipIndex)
+    {
+        var survivingChips = GetAppliedFilterChips();
+        if (survivingChips.Count == 0)
+        {
+            return _isFilterPanelOpen ? _filterPanelSelector : _filterTriggerSelector;
+        }
+
+        var targetIndex = Math.Clamp(removedChipIndex, 0, survivingChips.Count - 1);
+        return $"#{ChipRemoveElementId(survivingChips[targetIndex].Kind)}";
+    }
+
     // Removing one chip clears exactly that applied filter (and the dependent model when the make
     // chip is removed), keeps every other applied filter and the current sort, re-applies the
     // matching control/draft, and restarts the result set on page 1.
     private async Task RemoveAppliedFilterChipAsync(AppliedFilterKind chipKind)
     {
+        var removedChipIndex = GetAppliedFilterChips().FindIndex(chip => chip.Kind == chipKind);
+
         switch (chipKind)
         {
             case AppliedFilterKind.Search:
@@ -2559,6 +2701,7 @@
         }
 
         _currentPage = _defaultPage;
+        _pendingControlFocusSelector = BuildChipFocusSelector(removedChipIndex);
         await LoadAsync();
     }
 
@@ -2600,6 +2743,10 @@
             return;
         }
 
+        // The reset removes the whole chip row, so the control that carried the activation is gone
+        // with it: the open dialog keeps its own focus, and a reset from the chip row hands it back to
+        // the filter control the row belonged to.
+        _pendingControlFocusSelector = _isFilterPanelOpen ? _filterPanelSelector : _filterTriggerSelector;
         await LoadAsync();
     }
 
@@ -2774,6 +2921,21 @@
         return !_isLoading && _totalPages > 0 && _currentPage < _totalPages;
     }
 
+    private string HeaderText()
+    {
+        if (_isLoading)
+        {
+            return Localizer["Loading"];
+        }
+
+        if (_hasError)
+        {
+            return Localizer["ErrorLoadingContent"];
+        }
+
+        return ResultCountText();
+    }
+
     private string ResultCountText()
     {
         return _totalCount == 1 ? $"1 {Localizer["Result"]}" : $"{_totalCount} {Localizer["Results"]}";
@@ -2832,6 +2994,20 @@
     private void RestoreLocationQueryToApplied()
     {
         _locationQuery = _selectedLocation;
+    }
+
+    // The focus this screen put back on a combobox once its request finished is not a request to open
+    // its popup again, so the matching focus event is taken here instead.
+    private bool TakesRestoredComboboxFocus(string selector)
+    {
+        if (_comboboxFocusWithoutPopupSelector != selector)
+        {
+            return false;
+        }
+
+        _comboboxFocusWithoutPopupSelector = null;
+        _pendingComboboxFocusSelector = null;
+        return true;
     }
 
     private void CloseMakeOptions()

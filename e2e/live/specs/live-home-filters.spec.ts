@@ -442,7 +442,9 @@ test.describe("Home filters entry from the desktop breakpoint", () => {
       message: "the entered sidebar is not a modal at 1440px",
       timeout: 20_000,
     }).toBe(false);
-    await expect(filterPanel(page)).not.toHaveAttribute("role");
+    // The sidebar states its landmark role outright instead of carrying no role at all; what must stay
+    // absent is the modal state - no dialog role and no aria-modal.
+    await expect(filterPanel(page)).toHaveAttribute("role", "complementary");
     await expect(filterPanel(page)).not.toHaveAttribute("aria-modal");
     await expect(filterBackdrop(page), "no backdrop at the sidebar width").toHaveCount(0);
     await expect(filterTrigger(page), "the mobile trigger is not offered at 1440px").toBeHidden();

@@ -230,8 +230,8 @@ const describeFocus = (): string => {
 };
 
 // Tab walks the real tab order until it lands on the control the case needs, and fails with the order
-// it actually saw. The Home cards carry no tabindex, so the preview link is reached behind the header
-// controls and the category chips.
+// it actually saw. Every preview card is an anchor to its own listing, so the Tab order walks through
+// the preview before it reaches the catalog link behind the header controls and the category chips.
 const focusByTabbing = async (page: Page, target: Locator, maxTabs: number, message: string): Promise<void> => {
   const visited: string[] = [];
   for (let index = 0; index < maxTabs; index++) {
@@ -340,8 +340,13 @@ test.describe("The preview names the catalog it left out", () => {
       await expect(link, "the catalog link is a real link to the listings route")
         .toHaveAttribute("href", /\/listings$/);
 
-      // Keyboard: Tab reaches it in the real order, Enter follows it.
-      await focusByTabbing(page, link, 8, `Tab must reach the ${language.language} catalog link`);
+      // Keyboard: Tab reaches it in the real order, Enter follows it. The preview cards are tab stops on
+      // the way, so the walk has to be long enough to pass them.
+      await focusByTabbing(
+        page,
+        link,
+        previewIds.length + 8,
+        `Tab must reach the ${language.language} catalog link`);
       await expect(link, `the catalog link is focusable in ${language.language}`).toBeFocused();
       await page.keyboard.press("Enter");
       await expect(page, `Enter follows the link in ${language.language}`).toHaveURL(/\/listings$/);

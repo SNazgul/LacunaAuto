@@ -20,6 +20,7 @@ Continue milestone 2 browsing with shareable Listings state for published listin
 - [x] Store each published listing's photos as ordered external references, expose them on details, use the first one as the card cover, and present them as an accessible localized gallery on Listing Details with fallbacks for a single photo, no photo, and a failed request.
 - [x] Support keyboard navigation from Home Search and restore applied Listings filters from Home Filters in the current app session.
 - [x] Limit Home to eight published cards via the existing paged catalog and link to all listings.
+- [x] Verify the public browse journey with keyboard navigation, focus restoration, accessible names and roles, and dynamic result states in Chromium at 390 and 1440 px.
 
 Keep the next change as a small end-to-end slice. Authentication, listing management, photo upload/storage, chat, and Hybrid work remain separate.
 
@@ -28,6 +29,12 @@ Keep the next change as a small end-to-end slice. Authentication, listing manage
 Continue from the verified published browsing slice. Keep prices in each listing's original currency until real conversion is implemented.
 
 ## Recently Completed
+
+- Task 37 public browse accessibility verified on Windows on 2026-12-12.
+  - Home and Listings cards are keyboard-reachable links with visible focus. Listings restores the exact card and filter/page URL after returning from Details, restores focus after selecting a make/model/location or changing chips, and provides correct filter-panel and option semantics without changing the responsive layout. The visible localized result counter retains loading and failure wording; the count and loading/empty/error regions expose accessible status semantics.
+  - Chromium at 390 and 1440 px independently exercised Home, Listings and Details through the real Web proxy, API and an isolated PostgreSQL database with 132 published listings. The new 25 accessibility regressions cover keyboard activation, focus after filtering and returning, the modal panel/sidebar, pagination, gallery and delayed/failed/empty responses. Existing EN/UK/RU cases passed. Across 13 axe scans, no in-scope violations were found; the 76 pre-existing color-contrast findings remain recorded for separate consideration. This verifies DOM accessibility semantics and keyboard operation.
+  - Windows solution restore/build/test passed (538/538 .NET tests); fixture ownership checks passed 9/9; the full Chromium live suite passed 88/88 with one worker, no retries or flaky cases. A separate keyboard and screenshot probe at 390 and 1440 px confirmed the focus ring, layouts and restoration. Run live_20261212034951_evwlz6 verified both hosts stopped, ports closed, database/role deleted and reconnection refused.
+  - In the worker, the affected plain browser tests passed on the eight-listing Development seed; the full plain suite under two workers had timing failures in api-browsing.spec.ts, which passed 13/13 in isolation. Existing NU1903 dependency warnings remain.
 
 - Task 36 verified published catalog paging at scale on 2026-12-10.
   - The paged API selects ordered, filtered listing IDs before resolving card covers. The page read stays one SQL statement with the existing sort and ID tie-breaker. The count and facet queries retain their existing behavior.
