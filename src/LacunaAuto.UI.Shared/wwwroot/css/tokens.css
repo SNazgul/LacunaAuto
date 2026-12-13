@@ -1,12 +1,18 @@
 /* LacunaAuto Design Tokens */
 
 :root {
-    /* Colors */
-    --color-accent: #FF5A00;
-    --color-accent-hover: #E84F00;
+    /* Colors. The four values below are the contrast correction of task 38: each one is the same
+       hue relationship the design already used, moved until it clears WCAG 2.1 AA on both surfaces
+       it is painted on (measured against --color-background #FFFFFF and --color-background-soft
+       #F5F6F8): accent 5.09:1 / 4.71:1, accent-hover 6.64:1 / 6.14:1, text-secondary 5.50:1 /
+       5.09:1, text-muted 5.01:1 / 4.63:1. The accent also carries white text (badges, chips, the
+       show-results action) and the keyboard focus ring of every public control, so it has to hold
+       4.5:1 in both directions and 3:1 as a non-text indicator. */
+    --color-accent: #C24400;
+    --color-accent-hover: #A33A00;
     --color-text-primary: #111111;
-    --color-text-secondary: #687280;
-    --color-text-muted: #9AA2B1;
+    --color-text-secondary: #5F6A78;
+    --color-text-muted: #667080;
     --color-background: #FFFFFF;
     --color-background-soft: #F5F6F8;
     --color-border: #E5E7EB;

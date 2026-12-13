@@ -47,6 +47,14 @@
     text-decoration: none;
 }
 
+/* The hover deepens the pill to --color-border, and the muted search label sitting on that pair
+   measures 4.04:1 - below the 4.5:1 its own 15px size requires. This design already deepens a
+   hovered label to the primary text colour (the bottom-navigation entry, the filter panel's clear
+   action), so the same language is used here: the label darkens with the pill it sits in. */
+.search-bar:hover .search-placeholder {
+    color: var(--color-text-primary);
+}
+
 .search-bar:focus {
     outline: 2px solid var(--color-accent);
     outline-offset: 2px;
