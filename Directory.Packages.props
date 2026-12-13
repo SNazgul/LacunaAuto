@@ -18,6 +18,20 @@
     <PackageVersion Include="Microsoft.AspNetCore.Components.WebAssembly.Server" Version="10.0.14" />
     <PackageVersion Include="Microsoft.AspNetCore.Components.Web" Version="10.0.14" />
   </ItemGroup>
+  <!--
+    Security remediation for CVE-2026-136568 / GHSA-rqwp-67g9-2w53 (high, ASP.NET Core
+    validation denial of service): Microsoft.Extensions.Validation >= 10.0.0 <= 10.0.15 is
+    affected, 10.0.16 is the first fixed stable release. The Blazor chains in
+    LacunaAuto.UI.Shared (Components.Web 10.0.14 -> Forms) and LacunaAuto.Hybrid
+    (WebView.Maui 10.0.100 -> WebView 10.0.0 -> Components.Web 10.0.0 -> Forms) pull a
+    vulnerable transitive minimum, so the patched version is referenced directly by those
+    projects instead of upgrading MAUI or the whole ASP.NET Core/EF stack.
+    Caveat: the same CVE also affects the Microsoft.AspNetCore.App.Runtime.* packs
+    (fixed 10.0.16); deployed/host runtime remediation is separate from this change.
+  -->
+  <ItemGroup>
+    <PackageVersion Include="Microsoft.Extensions.Validation" Version="10.0.16" />
+  </ItemGroup>
   <!-- Entity Framework / PostgreSQL -->
   <ItemGroup>
     <PackageVersion Include="Microsoft.EntityFrameworkCore" Version="10.0.14" />

@@ -70,6 +70,10 @@
         <PackageReference Include="Microsoft.Maui.Controls" />
         <PackageReference Include="Microsoft.AspNetCore.Components.WebView.Maui" />
         <PackageReference Include="Microsoft.Extensions.Logging.Debug" />
+        <!-- Raises the transitive Microsoft.Extensions.Validation (via WebView.Maui ->
+             Components.WebView 10.0.0 -> Components.Web -> Components.Forms) to the patched
+             10.0.16 without changing the MAUI 10.0.100 band; CVE-2026-136568 / GHSA-rqwp-67g9-2w53. -->
+        <PackageReference Include="Microsoft.Extensions.Validation" />
     </ItemGroup>
 
     <ItemGroup>
