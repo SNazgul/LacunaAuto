@@ -87,11 +87,11 @@ Exact values may be tuned during implementation, but the visual relationship bet
 
 | Token | Suggested Value | Purpose |
 |---|---:|---|
-| `--color-accent` | `#FF5A00` | Primary CTA, active navigation, selected filters |
-| `--color-accent-hover` | `#E84F00` | Hover/pressed accent state |
+| `--color-accent` | `#C24400` | Primary CTA, active navigation, selected filters |
+| `--color-accent-hover` | `#A33A00` | Hover/pressed accent state |
 | `--color-text-primary` | `#111111` | Headings, prices, high-priority text |
-| `--color-text-secondary` | `#687280` | Metadata and supporting information |
-| `--color-text-muted` | `#9AA2B1` | Placeholder / low-priority metadata |
+| `--color-text-secondary` | `#5F6A78` | Metadata and supporting information |
+| `--color-text-muted` | `#667080` | Placeholder / low-priority metadata |
 | `--color-background` | `#FFFFFF` | Main surfaces |
 | `--color-background-soft` | `#F5F6F8` | App/page background and secondary surfaces |
 | `--color-border` | `#E5E7EB` | Dividers and neutral borders |

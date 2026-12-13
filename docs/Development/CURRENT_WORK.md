@@ -21,6 +21,7 @@ Continue milestone 2 browsing with shareable Listings state for published listin
 - [x] Support keyboard navigation from Home Search and restore applied Listings filters from Home Filters in the current app session.
 - [x] Limit Home to eight published cards via the existing paged catalog and link to all listings.
 - [x] Verify the public browse journey with keyboard navigation, focus restoration, accessible names and roles, and dynamic result states in Chromium at 390 and 1440 px.
+- [x] Correct public browsing text and control-state contrast and verify the EN/UK/RU screens, filters, and feedback states at 390 and 1440 px.
 
 Keep the next change as a small end-to-end slice. Authentication, listing management, photo upload/storage, chat, and Hybrid work remain separate.
 
@@ -29,6 +30,12 @@ Keep the next change as a small end-to-end slice. Authentication, listing manage
 Continue from the verified published browsing slice. Keep prices in each listing's original currency until real conversion is implemented.
 
 ## Recently Completed
+
+- Task 38 public browsing contrast verified on Windows on 2026-12-13.
+  - Reproduced all 76 previous axe color-contrast occurrences across the 13 original scans. They group into five color pairs and three text uses: muted text on white/soft surfaces (48), accent text on white/soft surfaces (14), and white text on accent fills (14). A separate keyboard focus check measured 2.89:1 on the soft surface. Updated the shared accent, hover, secondary and muted tokens while preserving their hierarchy; the Home search label also darkens when its hovered background deepens. No browsing functionality, layout, or disabled behavior changed.
+  - The full Chromium live suite passed 110/110, with 47 accessibility cases and no retries or flaky results against the real Web proxy, API and isolated PostgreSQL (132 published listings). All 24 axe scans reported zero color-contrast violations; the original 13 scans and five added scans reported no violations of any rule. Six added Details missing/unpublished/failed-answer scans each recorded exactly the same pre-existing non-contrast finding (`page-has-heading-one` on `html`), which remains a separate issue. Axe also recorded 25 indeterminate nodes, not verified passes. No contrast exception was introduced.
+  - The 363 targeted text/placeholder measurements passed (lowest 4.60:1); settled Home hover measured 15.25:1, the mobile apply hover 6.64:1, and the paging focus ring 4.71:1. All 36 horizontal-overflow checks passed; populated, selected, localized, empty and error states at 390/1440 px were visually inspected. Home empty and request failure are explicitly simulated; the Listings empty search and Details 404s use the live fixture.
+  - Windows solution restore/build/test passed (538/538 .NET tests), fixture ownership checks passed 9/9, and run `live_20261213033159_r9j71w` verified cleanup of its hosts, ports, PostgreSQL container and volume. The worker's live verification was blocked by its container PID/thread limit; the independent Windows runs supplied the evidence. Existing NU1903 dependency warnings remain.
 
 - Task 37 public browse accessibility verified on Windows on 2026-12-12.
   - Home and Listings cards are keyboard-reachable links with visible focus. Listings restores the exact card and filter/page URL after returning from Details, restores focus after selecting a make/model/location or changing chips, and provides correct filter-panel and option semantics without changing the responsive layout. The visible localized result counter retains loading and failure wording; the count and loading/empty/error regions expose accessible status semantics.
