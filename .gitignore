@@ -68,6 +68,10 @@ docker/data/
 .seq/
 postgres-data/
 
+# Local database backup archives (pg_dump output and manifests). A listings archive holds the same
+# data as the database, so it is never committed. e2e/e2e-artifacts-backup/ is ignored by e2e/.gitignore.
+/backups/
+
 # OS / editors
 .vscode/
 .idea/

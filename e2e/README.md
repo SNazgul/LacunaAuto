@@ -288,6 +288,40 @@ try { dotnet LacunaAuto.Web.dll } finally { Pop-Location }
 3. For deployment acceptance, repeat on the production HTTPS origin in the
    target browser and OS. Offline caching is outside this check.
 
+## Listings backup and restore verification (`backup/`)
+
+A non-browser suite: the local-only `pg_dump`/`pg_restore` workflow for the listings
+database and the automated proof that it round-trips.
+
+```powershell
+cd e2e
+npm run test:backup-rules      # fail-closed rules only (no DB, no Docker, no network)
+npm run test:backup-restore    # isolated PostgreSQL 17 + real API + negative paths
+npm run backup:listings -- --help
+npm run restore:listings -- --help
+```
+
+`pg_dump` and `pg_restore` always run **inside** the PostgreSQL container that owns the
+data: inside the container they address `127.0.0.1:5432`, and `docker port` has to prove
+that the loopback port the host uses is that container's published PostgreSQL port
+before anything reads or writes. There is no host-client mode and no existing-server
+mode.
+
+`test:backup-restore` always creates its own resources and never addresses existing
+ones - not `lacunaauto-postgres`, not the `lacunaauto` database, not port 5432, not the
+live suite's ports. It starts its own `postgres:17-alpine` container and volume published
+on `127.0.0.1:5443` (`BACKUP_E2E_PG_PORT`), labels both with its run id, creates its own
+databases and role, has the real API build the schema from the tracked EF migrations,
+replaces the Development seed rows with synthetic fixtures, dumps and restores them,
+re-runs the API in Production against the restored database, and removes only what it
+recorded creating. Proof: `e2e/e2e-artifacts-backup/<runId>/run-verification.json`.
+
+`backup:listings` / `restore:listings` are the operator commands over a listings database
+you name explicitly (`--container`, `--pg-port`, `--database`, `--role`, password from
+`LACUNA_BACKUP_PG_PASSWORD`); a restore only ever writes a fresh
+`lacunaauto_restore_…` database. Scope, exact commands, refusal rules, prerequisites,
+trust limits and what is not covered: `backup/README.md`.
+
 ## Live suite in CI (exact path)
 
 `.github/workflows/qwen-ui-review.yml` has a dedicated job

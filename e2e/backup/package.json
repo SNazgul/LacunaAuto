@@ -1,0 +1,6 @@
+{
+  "name": "lacunaauto-e2e-backup",
+  "private": true,
+  "description": "Local listings backup/restore harness. These modules run directly under Node, so they are ES modules.",
+  "type": "module"
+}

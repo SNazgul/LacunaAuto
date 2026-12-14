@@ -6,7 +6,11 @@
     "test:negative": "playwright test --config=negative/negative.config.ts",
     "test:live": "playwright test --config=live/live.config.ts",
     "test:pwa": "playwright test --config=pwa/pwa.config.ts",
-    "test:fixture-safety": "node --test live/setup/resource-ownership.test.ts"
+    "test:fixture-safety": "node --test live/setup/resource-ownership.test.ts",
+    "test:backup-rules": "node --test backup/rules.test.ts",
+    "test:backup-restore": "node backup/verify.ts",
+    "backup:listings": "node backup/cli.ts backup",
+    "restore:listings": "node backup/cli.ts restore"
   },
   "dependencies": {
     "@playwright/test": "^1.50.0",

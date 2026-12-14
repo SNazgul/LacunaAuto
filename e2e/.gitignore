@@ -3,6 +3,7 @@ e2e-artifacts/
 e2e-artifacts-negative/
 e2e-artifacts-live/
 e2e-artifacts-pwa/
+e2e-artifacts-backup/
 e2e-report.json
 live-e2e-report.json
 pwa-e2e-report.json
